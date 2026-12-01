@@ -40,7 +40,7 @@ TABLE OF CONTENTS: (use Ctrl + F to find tables faster)
 -- MAIN FACT TABLES (Drop first due to FK dependencies)
 DROP TABLE IF EXISTS fact_vendor_payment;
 DROP TABLE IF EXISTS fact_supply_receipt;
--- DROP TABLE IF EXISTS fact_inventory; commented out since i  dont want to rebuild 9.5 million rows
+DROP TABLE IF EXISTS fact_inventory;
 DROP TABLE IF EXISTS fact_payment;
 DROP TABLE IF EXISTS fact_medbill;
 DROP TABLE IF EXISTS fact_billing;
@@ -255,7 +255,6 @@ FROM (
            (SELECT COUNT(*) FROM dim_visit_type) AS found,
            (SELECT COUNT(DISTINCT VTYPE_CD) FROM stg_visit WHERE VTYPE_CD IS NOT NULL) AS expected
 ) t;
-
 
 -- ==========================================================================================
 -- fact_visit
@@ -1047,7 +1046,6 @@ FROM (
 -- 4. INVENTORY AND PROCUREMENT
 -- =============================================
 
-/* COMMENTED DUE TO 9.5 MILLION ROWS, ETA: ~6 HOURS TO RUN, SEE README.MD IN ./sql/
 -- ==========================================================================================
 -- fact_inventory
 -- Source: stg_inventory | Grain: One daily inventory record per SKU
@@ -1233,7 +1231,6 @@ END$$
 DELIMITER ;
 
 CALL load_fact_inventory();
-*/ 
 
 -- Validation - PASS
 SELECT check_name, found, expected,
@@ -1258,7 +1255,6 @@ CHECKSUM TABLE dim_inventory;
 -- fact_supply_receipt
 -- Source: stg_supply | Grain: One supply receipt record
 -- ==========================================================================================
-
 -- Insert the 8,854 missing SKUs from stg_supply into dim_inventory
 INSERT INTO dim_inventory (material_sku)
 SELECT DISTINCT TRIM(s.MAT_SKU)
