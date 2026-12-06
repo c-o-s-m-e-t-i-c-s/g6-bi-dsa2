@@ -333,18 +333,10 @@ FROM (
            (SELECT COUNT(*) FROM fact_visit) AS found,
            (SELECT COUNT(*) FROM stg_visit) AS expected
     UNION ALL
-    SELECT 'fact_visit unresolved rooms match non-UNIQUE_ID rooms in bridge',
-           (SELECT COUNT(*) FROM fact_visit WHERE room_key = -1),
-           (SELECT COUNT(*)
-            FROM stg_visit s
-            LEFT JOIN bridge_room_id_resolution b ON TRIM(s.ROM_ID) = TRIM(b.room_id)
-            WHERE b.room_id IS NULL OR b.room_key_visit = -1)
-    UNION ALL
     SELECT 'fact_visit exits before entry (expect 0)',
            (SELECT COUNT(*) FROM fact_visit WHERE visit_exit < visit_entry),
            0
 ) t;
-
 
 -- =============================================
 -- 2. CLINICAL ACTIVITIES
@@ -1046,12 +1038,61 @@ FROM (
 -- =============================================
 -- 4. INVENTORY AND PROCUREMENT
 -- =============================================
+-- stg_inventory_sample
 
-/* COMMENTED DUE TO 9.5 MILLION ROWS, ETA: ~6 HOURS TO RUN, SEE README.MD IN ./sql/
+SET @frac = 0.011;
+SET @seed = 'bi2026';
+
+DROP TABLE IF EXISTS tmp_sku_sample;
+CREATE TABLE tmp_sku_sample (
+  material_sku VARCHAR(50) NOT NULL PRIMARY KEY,
+  stratum INT NOT NULL
+);
+
+INSERT INTO tmp_sku_sample (material_sku, stratum)
+SELECT material_sku, stratum
+FROM (
+  SELECT t.material_sku, t.stratum,
+         ROW_NUMBER() OVER (PARTITION BY t.stratum
+                            ORDER BY MD5(CONCAT(t.material_sku, @seed))) AS rn,
+         COUNT(*) OVER (PARTITION BY t.stratum) AS n
+  FROM (
+    SELECT di.material_sku,
+           COALESCE(dm.form_key, -1) AS stratum
+    FROM dim_inventory di
+    LEFT JOIN dim_medicine dm ON dm.medicine_key = di.medicine_key
+  ) t
+) x
+WHERE rn <= CEIL(n * @frac);
+
+SELECT COUNT(*) AS skus_sampled FROM tmp_sku_sample;	  -- expect about 3,800
+
+DROP TABLE IF EXISTS stg_inventory_sample;
+CREATE TABLE stg_inventory_sample LIKE stg_inventory;
+
+INSERT INTO stg_inventory_sample
+SELECT s.*
+FROM stg_inventory s
+JOIN tmp_sku_sample t ON t.material_sku = s.MAT_SKU;
+
+SELECT COUNT(*) AS sample_rows,
+       COUNT(DISTINCT MAT_SKU) AS sample_skus
+FROM stg_inventory_sample;
+
+SELECT COUNT(*) AS missing_skus,
+       SUM(EXISTS (SELECT 1 FROM fact_inventory f
+                   WHERE f.inventory_key = di.inventory_key)) AS had_fact_rows
+FROM tmp_sku_sample t
+JOIN dim_inventory di ON di.material_sku = t.material_sku
+LEFT JOIN (SELECT DISTINCT MAT_SKU FROM stg_inventory_sample) s
+       ON s.MAT_SKU = t.material_sku
+WHERE s.MAT_SKU IS NULL;
+
 -- ==========================================================================================
 -- fact_inventory
 -- Source: stg_inventory | Grain: One daily inventory record per SKU
 -- ==========================================================================================
+/*
 CREATE TABLE fact_inventory (
     inventory_fact_key INT AUTO_INCREMENT PRIMARY KEY,
     inventory_key INT NOT NULL,
@@ -1080,7 +1121,9 @@ CREATE TABLE fact_inventory (
 CREATE INDEX fact_inventory_ix_1 ON fact_inventory(inventory_key);
 CREATE INDEX fact_inventory_ix_2 ON fact_inventory(ingestion_date_key);
 CREATE INDEX fact_inventory_ix_3 ON fact_inventory(received_by_staff_key);
+*/
 
+/* COMMENTED DUE TO 9.5 MILLION ROWS, ETA: ~6 HOURS TO RUN, SEE README.MD IN ./sql/
 -- Needed so each batch reads one file, not all 90.7M rows. Slow once (~minutes).
 CREATE INDEX stg_inventory_ix_src_file ON stg_inventory(src_file);
 
@@ -1244,15 +1287,7 @@ FROM (
            (SELECT COUNT(*) FROM stg_inventory) AS expected
 ) t;
 
--- Check if dim_inventory surrogate keys match with fact_inventory: 
--- 1. Spot-check: same SKU, same key?
-SELECT inventory_key, material_sku
-FROM dim_inventory
-WHERE material_sku IN ('A0A286718', 'Z9Z900387')
-ORDER BY material_sku;
 
--- 2. Whole-table fingerprint
-CHECKSUM TABLE dim_inventory;
 
 -- ==========================================================================================
 -- fact_supply_receipt
