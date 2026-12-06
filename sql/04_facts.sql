@@ -40,7 +40,7 @@ TABLE OF CONTENTS: (use Ctrl + F to find tables faster)
 -- MAIN FACT TABLES (Drop first due to FK dependencies)
 DROP TABLE IF EXISTS fact_vendor_payment;
 DROP TABLE IF EXISTS fact_supply_receipt;
--- DROP TABLE IF EXISTS fact_inventory; commented out since i  dont want to rebuild 9.5 million rows
+DROP TABLE IF EXISTS fact_inventory;
 DROP TABLE IF EXISTS fact_payment;
 DROP TABLE IF EXISTS fact_medbill;
 DROP TABLE IF EXISTS fact_billing;
@@ -1038,8 +1038,12 @@ FROM (
 -- =============================================
 -- 4. INVENTORY AND PROCUREMENT
 -- =============================================
--- stg_inventory_sample
 
+-- ==========================================================================================
+-- fact_inventory
+-- Source: Source: stg_inventory_sample | Grain: One daily inventory record per SKU | Sample: 1.1% of SKUs, stratified by form_key, seed 'bi2026'
+-- ==========================================================================================
+-- 1. Pick SKUs - tmp_sku_sample (proportional by form_key, 1.1% per stratum, fixed seed)
 SET @frac = 0.011;
 SET @seed = 'bi2026';
 
@@ -1057,42 +1061,34 @@ FROM (
                             ORDER BY MD5(CONCAT(t.material_sku, @seed))) AS rn,
          COUNT(*) OVER (PARTITION BY t.stratum) AS n
   FROM (
-    SELECT di.material_sku,
-           COALESCE(dm.form_key, -1) AS stratum
+    SELECT di.material_sku, COALESCE(dm.form_key, -1) AS stratum
     FROM dim_inventory di
     LEFT JOIN dim_medicine dm ON dm.medicine_key = di.medicine_key
   ) t
 ) x
 WHERE rn <= CEIL(n * @frac);
 
-SELECT COUNT(*) AS skus_sampled FROM tmp_sku_sample;	  -- expect about 3,800
-
+-- 2. Sample Staging - (all rows for each picked SKU)
 DROP TABLE IF EXISTS stg_inventory_sample;
 CREATE TABLE stg_inventory_sample LIKE stg_inventory;
-
 INSERT INTO stg_inventory_sample
-SELECT s.*
-FROM stg_inventory s
+SELECT s.* FROM stg_inventory s
 JOIN tmp_sku_sample t ON t.material_sku = s.MAT_SKU;
 
-SELECT COUNT(*) AS sample_rows,
-       COUNT(DISTINCT MAT_SKU) AS sample_skus
-FROM stg_inventory_sample;
+-- 3. Trim dim_inventory (fact first, because of the FK)
+SET SQL_SAFE_UPDATES = 0;
 
-SELECT COUNT(*) AS missing_skus,
-       SUM(EXISTS (SELECT 1 FROM fact_inventory f
-                   WHERE f.inventory_key = di.inventory_key)) AS had_fact_rows
-FROM tmp_sku_sample t
-JOIN dim_inventory di ON di.material_sku = t.material_sku
-LEFT JOIN (SELECT DISTINCT MAT_SKU FROM stg_inventory_sample) s
-       ON s.MAT_SKU = t.material_sku
-WHERE s.MAT_SKU IS NULL;
+DELETE r FROM fact_supply_receipt r
+LEFT JOIN dim_inventory di ON di.inventory_key = r.inventory_key
+LEFT JOIN tmp_sku_sample t ON t.material_sku = di.material_sku
+WHERE t.material_sku IS NULL;
 
--- ==========================================================================================
--- fact_inventory
--- Source: stg_inventory | Grain: One daily inventory record per SKU
--- ==========================================================================================
-/*
+DELETE di FROM dim_inventory di
+LEFT JOIN tmp_sku_sample t ON t.material_sku = di.material_sku
+WHERE t.material_sku IS NULL;
+
+SET SQL_SAFE_UPDATES = 1;
+-- 4a. Create fact_inventory
 CREATE TABLE fact_inventory (
     inventory_fact_key INT AUTO_INCREMENT PRIMARY KEY,
     inventory_key INT NOT NULL,
@@ -1102,13 +1098,11 @@ CREATE TABLE fact_inventory (
     issued_by_staff_key INT NOT NULL,
     closed_by_staff_key INT NOT NULL,
     verified_by_staff_key INT NOT NULL,
-    -- Degenerate Dimensions, Timestamps & Measures
     ingestion_timestamp DATETIME,
     opening_qty DECIMAL(10,2),
     received_qty DECIMAL(10,2),
     issued_qty DECIMAL(10,2),
     closing_qty DECIMAL(10,2),
-    -- Foreign Keys
     FOREIGN KEY (inventory_key) REFERENCES dim_inventory(inventory_key),
     FOREIGN KEY (ingestion_date_key) REFERENCES dim_date(date_key),
     FOREIGN KEY (opened_by_staff_key) REFERENCES dim_staff(staff_key),
@@ -1121,15 +1115,8 @@ CREATE TABLE fact_inventory (
 CREATE INDEX fact_inventory_ix_1 ON fact_inventory(inventory_key);
 CREATE INDEX fact_inventory_ix_2 ON fact_inventory(ingestion_date_key);
 CREATE INDEX fact_inventory_ix_3 ON fact_inventory(received_by_staff_key);
-*/
 
-/* COMMENTED DUE TO 9.5 MILLION ROWS, ETA: ~6 HOURS TO RUN, SEE README.MD IN ./sql/
--- Needed so each batch reads one file, not all 90.7M rows. Slow once (~minutes).
-CREATE INDEX stg_inventory_ix_src_file ON stg_inventory(src_file);
-
--- Fact is rebuilt from scratch on every full load, so a rerun cannot duplicate rows.
-TRUNCATE TABLE fact_inventory;
-
+-- 4b. Load procedure, reading from the sample
 DROP PROCEDURE IF EXISTS load_fact_inventory;
 DELIMITER $$
 CREATE PROCEDURE load_fact_inventory()
@@ -1138,7 +1125,8 @@ BEGIN
     DECLARE v_expected BIGINT;
     DECLARE v_loaded   BIGINT;
     DECLARE v_done     BOOLEAN DEFAULT FALSE;
-    DECLARE cur CURSOR FOR SELECT DISTINCT src_file FROM stg_inventory ORDER BY src_file;
+    DECLARE cur CURSOR FOR
+        SELECT DISTINCT src_file FROM stg_inventory_sample ORDER BY src_file;
     DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_done = TRUE;
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
@@ -1151,7 +1139,8 @@ BEGIN
         FETCH cur INTO v_file;
         IF v_done THEN LEAVE batch_loop; END IF;
 
-        SELECT COUNT(*) INTO v_expected FROM stg_inventory WHERE src_file = v_file;
+        SELECT COUNT(*) INTO v_expected
+        FROM stg_inventory_sample WHERE src_file = v_file;
 
         START TRANSACTION;
 
@@ -1170,7 +1159,7 @@ BEGIN
             COALESCE(cls_res.staff_key_default, -1),
             COALESCE(vrf_res.staff_key_default, -1),
             s.INGTN_TS, s.OPEN_QTY, s.RCVD_QTY, s.ISSD_QTY, s.CLSD_QTY
-        FROM stg_inventory s
+        FROM stg_inventory_sample s
         JOIN dim_inventory inv ON s.MAT_SKU = inv.material_sku
         JOIN dim_date dt       ON DATE(s.INGTN_TS) = dt.full_date
         LEFT JOIN bridge_staff_id_resolution opn_res ON TRIM(s.OPEN_STF) = opn_res.staff_id
@@ -1182,88 +1171,6 @@ BEGIN
 
         SET v_loaded = ROW_COUNT();
 
-        -- Fewer rows = inner join dropped data. More rows = join fan-out. Both abort and roll back this batch.
-        IF v_loaded <> v_expected THEN
-            SIGNAL SQLSTATE '45000'
-                SET MESSAGE_TEXT = 'fact_inventory batch row count mismatch; see src_file in last progress row';
-        END IF;
-
-        COMMIT;
-    END LOOP;
-    CLOSE cur;
-END$$
-DELIMITER ;
-
-EXPLAIN
-SELECT inv.inventory_key, dt.date_key,
-       opn_res.staff_key_default, rcv_res.staff_key_default,
-       iss_res.staff_key_default, cls_res.staff_key_default,
-       vrf_res.staff_key_default
-FROM stg_inventory s
-JOIN dim_inventory inv ON s.MAT_SKU = inv.material_sku
-JOIN dim_date dt       ON DATE(s.INGTN_TS) = dt.full_date
-LEFT JOIN bridge_staff_id_resolution opn_res ON TRIM(s.OPEN_STF) = opn_res.staff_id
-LEFT JOIN bridge_staff_id_resolution rcv_res ON TRIM(s.RCVD_STF) = rcv_res.staff_id
-LEFT JOIN bridge_staff_id_resolution iss_res ON TRIM(s.ISSD_STF) = iss_res.staff_id
-LEFT JOIN bridge_staff_id_resolution cls_res ON TRIM(s.CLSD_STF) = cls_res.staff_id
-LEFT JOIN bridge_staff_id_resolution vrf_res ON TRIM(s.VRFC_STF) = vrf_res.staff_id
-WHERE s.src_file = 'STG_EHP__INVN_1_1.csv';
-
-TRUNCATE TABLE fact_inventory;
-
-DROP PROCEDURE IF EXISTS load_fact_inventory;
-DELIMITER $$
-CREATE PROCEDURE load_fact_inventory()
-BEGIN
-    DECLARE v_file     VARCHAR(255);
-    DECLARE v_expected BIGINT;
-    DECLARE v_loaded   BIGINT;
-    DECLARE v_done     BOOLEAN DEFAULT FALSE;
-    DECLARE cur CURSOR FOR SELECT DISTINCT src_file FROM stg_inventory ORDER BY src_file;
-    DECLARE CONTINUE HANDLER FOR NOT FOUND SET v_done = TRUE;
-    DECLARE EXIT HANDLER FOR SQLEXCEPTION
-    BEGIN
-        ROLLBACK;
-        RESIGNAL;
-    END;
-
-    OPEN cur;
-    batch_loop: LOOP
-        FETCH cur INTO v_file;
-        IF v_done THEN LEAVE batch_loop; END IF;
-
-        SELECT COUNT(*) INTO v_expected FROM stg_inventory WHERE src_file = v_file;
-
-        START TRANSACTION;
-
-        INSERT INTO fact_inventory (
-            inventory_key, ingestion_date_key,
-            opened_by_staff_key, received_by_staff_key, issued_by_staff_key,
-            closed_by_staff_key, verified_by_staff_key,
-            ingestion_timestamp, opening_qty, received_qty, issued_qty, closing_qty
-        )
-        SELECT
-            inv.inventory_key,
-            dt.date_key,
-            COALESCE(opn_res.staff_key_default, -1),
-            COALESCE(rcv_res.staff_key_default, -1),
-            COALESCE(iss_res.staff_key_default, -1),
-            COALESCE(cls_res.staff_key_default, -1),
-            COALESCE(vrf_res.staff_key_default, -1),
-            s.INGTN_TS, s.OPEN_QTY, s.RCVD_QTY, s.ISSD_QTY, s.CLSD_QTY
-        FROM stg_inventory s
-        JOIN dim_inventory inv ON s.MAT_SKU = inv.material_sku
-        JOIN dim_date dt       ON DATE(s.INGTN_TS) = dt.full_date
-        LEFT JOIN bridge_staff_id_resolution opn_res ON TRIM(s.OPEN_STF) = opn_res.staff_id
-        LEFT JOIN bridge_staff_id_resolution rcv_res ON TRIM(s.RCVD_STF) = rcv_res.staff_id
-        LEFT JOIN bridge_staff_id_resolution iss_res ON TRIM(s.ISSD_STF) = iss_res.staff_id
-        LEFT JOIN bridge_staff_id_resolution cls_res ON TRIM(s.CLSD_STF) = cls_res.staff_id
-        LEFT JOIN bridge_staff_id_resolution vrf_res ON TRIM(s.VRFC_STF) = vrf_res.staff_id
-        WHERE s.src_file = v_file;
-
-        SET v_loaded = ROW_COUNT();
-
-        -- Fewer rows means an inner join dropped data. More rows means join fan-out. Both abort and roll back this batch.
         IF v_loaded <> v_expected THEN
             SIGNAL SQLSTATE '45000'
                 SET MESSAGE_TEXT = 'fact_inventory batch row count mismatch';
@@ -1275,19 +1182,12 @@ BEGIN
 END$$
 DELIMITER ;
 
+-- 4c. Run
 CALL load_fact_inventory();
-*/ 
 
--- Validation - PASS
-SELECT check_name, found, expected,
-       IF(found = expected, 'PASS', 'FAIL') AS result
-FROM (
-    SELECT 'fact_inventory rows = stg_inventory rows' AS check_name,
-           (SELECT COUNT(*) FROM fact_inventory) AS found,
-           (SELECT COUNT(*) FROM stg_inventory) AS expected
-) t;
-
-
+-- 4d. Built-in Validation check
+SELECT (SELECT COUNT(*) FROM fact_inventory)        AS found,
+       (SELECT COUNT(*) FROM stg_inventory_sample)  AS expected;
 
 -- ==========================================================================================
 -- fact_supply_receipt
