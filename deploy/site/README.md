@@ -24,7 +24,8 @@ Store private configuration outside release directories:
 on `department`, `staff`, `patient`, `visit`, `appointment`, `treatment`, `invoice`,
 `vendor_bill`, `supply`, and `audit_log`; INSERT on `patient` and `audit_log`;
 UPDATE of only `patient.code`. Grant no DDL, DELETE, grant management, or cross-schema
-permissions. Use fully qualified table names when provisioning grants. Database
+permissions. Also grant SELECT on the derived `kc_dashboard_rollup` table for the
+staff dashboard. The app uses aggregate rows from that table. Use fully qualified table names when provisioning grants. Database
 names contain underscores: verify MySQL `partial_revokes`, escaped wildcard
 behavior, actual grants and active roles before using schema-level grants.
 
@@ -51,7 +52,7 @@ read 30 seconds and write 20 seconds. Each request closes its MySQL connection.
 `GET /health/` starts a read-only transaction, checks `DATABASE()` against the exact
 schema and SELECT access to all required table columns using zero-row projections.
 It returns only `{"status":"ok"}` or a generic 503 and sets no session cookie.
-It needs the baseline but no synthetic records; login needs the seeded staff rows.
+It needs the baseline and reporting table but no synthetic records; login needs the seeded staff rows.
 
 ## Explicit one-time RDS baseline and optional synthetic seed
 
@@ -104,7 +105,7 @@ No external services or credentials are required for the focused tests:
 python3 -m unittest discover -s deploy/site -p 'test_*.py'
 ```
 
-The nine integration tests skip unless `MYSQL_INTEGRATION_TEST=1`. For CI create a
+The integration tests skip unless `MYSQL_INTEGRATION_TEST=1`. For CI create a
 fresh disposable MySQL 8 service, with an **empty** `2026_3dsa_6_kchospital` schema.
 Provide inert DB and bootstrap credentials using `DB_*` and `BOOTSTRAP_DB_*` above,
 with host `127.0.0.1`; TLS is required for remote production endpoints, and the
@@ -118,3 +119,25 @@ is passed to tests. A fresh service is required for each rerun.
 
 After CI passes, verify matching Linux Gunicorn startup, verified RDS TLS and actual
 grants, host environment, public HTTPS and authorized staff login separately.
+
+## Staff dashboard warehouse refresh
+
+The staff dashboard reads aggregated data from the imported star schema through
+the `kc_dashboard_rollup` reporting table. The public homepage and patient
+entry use the existing operational tables. The reporting step does not publish
+patient identifiers or change operational records. Date filters default to the
+latest year of data for each tab. Department filters apply to visits and related
+treatment and diagnosis counts, and to appointments through the doctor's
+department. Billing has no department relationship. Receivables use completed
+payments joined by patient and bill reference. Vendor balances use the full
+import and reconcile installments once per vendor and supply. Inventory shows
+the latest recorded on-hand quantity within the selected period. The warehouse
+has no supported waiting-time, readmission or reorder-threshold fields.
+
+After loading an approved warehouse update, run
+`deploy/warehouse/refresh_dashboard.py` separately from application deployment.
+Run it as the authorized database operator with TLS-verified connectivity,
+`--schema 2026_3dsa_6_kchospital`, `--host` and `--ca`. Supply the operator's
+JSON credentials privately on stdin. A per-schema lock prevents overlapping
+refreshes. The script validates the staged visit totals before committing the
+replacement in one transaction. This refresh belongs outside CI migrations.

@@ -33,7 +33,7 @@ h1,h2.it{font-style:italic;font-weight:700}.hero h1{font-size:clamp(28px,4.4vw,4
 .bars{display:flex;align-items:flex-end;gap:12px;height:200px;border-left:1px solid #9bb;padding:0 8px;overflow-x:auto}
 .bars>div{flex:1;min-width:26px;display:flex;flex-direction:column;justify-content:flex-end;height:100%;font-size:10px;text-align:center}
 .bars i{display:block;background:var(--pale);border-radius:2px 2px 0 0}.bars span{padding-top:4px;white-space:nowrap}
-.stack i{border-radius:0}.sc0{background:#b9e0f1!important}.sc1{background:#98c4e2!important}.sc2{background:#4d8fc0!important}.sc3{background:#285f92!important}
+.stack i{border-radius:0}.sc0{background:#b9e0f1!important}.sc1{background:#98c4e2!important}.sc2{background:#4d8fc0!important}.sc3{background:#285f92!important}.sc4{background:#7792a3!important}
 .how{padding:44px 5vw 50px;background:linear-gradient(#5aa0e68c,#5aa0e68c),url(img/bg3.png) center/cover;color:#fff;text-align:center}
 .how h2{font-size:clamp(30px,5vw,42px);margin:0 0 20px;text-shadow:2px 3px 3px #0004}
 .steps{display:flex;gap:24px;justify-content:center;flex-wrap:wrap;max-width:900px;margin:auto}

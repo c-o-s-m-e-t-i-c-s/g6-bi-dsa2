@@ -1,6 +1,7 @@
 import os, re, secrets, hashlib
 import pymysql
 from mysql_store import Database, SCHEMA, connection_options, verify_schema
+from warehouse_dashboard import COLUMNS, TABLE, dashboard_data
 from pathlib import Path
 from contextlib import closing
 import click
@@ -137,36 +138,7 @@ def dashboard():
     view = request.args.get("view", "overview")
     if view not in ("overview", "finance", "operations", "inventory", "treatment"): abort(404)
     if view in ("finance", "inventory") and session["role"] != "Admin": abort(403)
-    year = request.args.get("year", "2026"); month = request.args.get("month", "All"); dept = request.args.get("dept", "All")
-    w, p = ["LEFT(v.visit_date,4)=%s"], [year]
-    if month != "All" and month.isdigit(): w.append("SUBSTRING(v.visit_date,6,2)=%s"); p.append(f"{int(month):02d}")
-    if dept != "All" and dept.isdigit(): w.append("v.department_id=%s"); p.append(int(dept))
-    W = " AND ".join(w); q = lambda s, *x: db().execute(s, p + list(x)).fetchall(); s1 = lambda s: (db().execute(s, p).fetchone()[0] or 0)
-    d = dict(view=view, year=year, month=month, dept=dept, depts=db().execute("SELECT * FROM department").fetchall())
-    d.update(visits=s1(f"SELECT COUNT(*) FROM visit v WHERE {W}"), wait=round(s1(f"SELECT AVG(wait_min) FROM visit v WHERE {W}")),
-      los=round(s1(f"SELECT AVG(stay_hours) FROM visit v WHERE {W}"), 1), readm=round(100*s1(f"SELECT AVG(readmitted) FROM visit v WHERE {W}"), 1),
-      noshow=round(100*one("SELECT AVG(status IN('Cancelled','No-show')) FROM appointment WHERE LEFT(appt_date,4)=%s", year), 1),
-      comp=round(100*s1(f"SELECT AVG(t.status='Completed') FROM treatment t JOIN visit v ON v.id=t.visit_id WHERE {W}")),
-      ar=s1(f"SELECT SUM(i.amount-i.paid) FROM invoice i JOIN visit v ON v.id=i.visit_id WHERE {W}"), ap=one("SELECT SUM(amount-paid) FROM vendor_bill"))
-    d["sex"] = {r[0]: r[1] for r in q(f"SELECT p.sex,COUNT(*) FROM visit v JOIN patient p ON p.id=v.patient_id WHERE {W} GROUP BY 1")}
-    d["dx"] = [tuple(r) for r in q(f"SELECT diagnosis,COUNT(*) c FROM visit v WHERE {W} GROUP BY 1 ORDER BY c DESC")]
-    d["trend"] = [tuple(r) for r in q(f"SELECT SUBSTRING(visit_date,6,2),COUNT(*) FROM visit v WHERE {W} GROUP BY 1 ORDER BY 1")]
-    d["appt"] = {r[0]: r[1] for r in db().execute("SELECT type,COUNT(*) FROM appointment GROUP BY 1")}
-    tr = {}
-    for n, s, c in q(f"SELECT t.name,t.status,COUNT(*) FROM treatment t JOIN visit v ON v.id=t.visit_id WHERE {W} GROUP BY 1,2"): tr.setdefault(n, {})[s] = c
-    order = ["Completed", "Partially Completed", "On Hold", "Failed"]
-    d["treat"] = sorted([(n, [m.get(s, 0) for s in order]) for n, m in tr.items()], key=lambda x: -sum(x[1]))
-    ages = [0, 0, 0, 0, 0]
-    for (bd,) in q(f"SELECT p.birthdate FROM visit v JOIN patient p ON p.id=v.patient_id WHERE {W}"):
-        a = int(year) - int(bd[:4]); ages[0 if a < 13 else 1 if a < 18 else 2 if a < 40 else 3 if a < 60 else 4] += 1
-    d["ages"] = list(zip(["Child 0-12", "Teen 13-17", "Adult 18-39", "Age 40-59", "Senior 60+"], ages))
-    if view == "finance":
-        d["monthly"] = [(r[0], round(r[1])) for r in q(f"SELECT SUBSTRING(v.visit_date,6,2),SUM(i.amount) FROM invoice i JOIN visit v ON v.id=i.visit_id WHERE {W} GROUP BY 1 ORDER BY 1")]
-        d["vendors"] = db().execute("SELECT vendor,SUM(amount) a,SUM(amount-paid) o FROM vendor_bill GROUP BY 1").fetchall()
-    if view == "inventory": d["supplies"] = db().execute("SELECT * FROM supply ORDER BY stock*1.0/reorder_level").fetchall()
-    if view == "operations":
-        d["byDept"] = [tuple(r) for r in q(f"SELECT d.name,COUNT(*) FROM visit v JOIN department d ON d.id=v.department_id WHERE {W} GROUP BY 1 ORDER BY 2 DESC")]
-        d["astat"] = [tuple(r) for r in db().execute("SELECT status,COUNT(*) FROM appointment GROUP BY 1 ORDER BY 2 DESC")]
+    d = dashboard_data(db(), request.args, view)
     return render_template("dashboard.html", d=d, page="dash")
 
 @app.route("/about")
@@ -182,6 +154,9 @@ def health():
         with closing(Database()) as connection:
             connection.execute('START TRANSACTION READ ONLY')
             verify_schema(connection)
+            connection.execute(f"SELECT {COLUMNS} FROM {TABLE} WHERE 1=0")
+            if connection.execute(f"SELECT 1 FROM {TABLE} WHERE metric = 'visits' LIMIT 1").fetchone() is None:
+                raise RuntimeError('Warehouse dashboard data is unavailable.')
         return {'status': 'ok'}
     except (pymysql.Error, RuntimeError):
         return {'status': 'database_unavailable'}, 503

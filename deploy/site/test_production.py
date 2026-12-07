@@ -6,6 +6,11 @@ from pathlib import Path
 import pymysql
 from mysql_store import Database
 from bootstrap_mysql import create_baseline, seed_database
+
+warehouse_path = Path(__file__).resolve().parents[1] / 'warehouse' / 'refresh_dashboard.py'
+warehouse_spec = importlib.util.spec_from_file_location('refresh_dashboard', warehouse_path)
+warehouse = importlib.util.module_from_spec(warehouse_spec)
+warehouse_spec.loader.exec_module(warehouse)
 import unittest
 from unittest.mock import patch
 
@@ -30,6 +35,30 @@ class ProductionTests(unittest.TestCase):
         with closing(Database('BOOTSTRAP_DB_')) as connection:
             create_baseline(connection)
             seed_database(connection)
+            connection.execute(warehouse.DDL)
+            # A different year and count from the old seeded operations tables.
+            rows = [
+                ('department', 0, 12, 'Fixture Department', '', 0, 0, 0),
+                ('visits', 202501, 12, 'Fixture Department', '', 127, 127, 0),
+                ('stay_seconds', 202501, 12, '', '', 18000, 2, 0),
+                ('age', 202501, 12, 'Adult 18-39', '', 20, 0, 0),
+                ('gender', 202501, 12, 'Female', '', 64, 0, 0),
+                ('diagnosis', 202501, 12, 'Fixture Diagnosis', '', 42, 0, 0),
+                ('appointments', 202501, 12, 'Diagnosis', 'No show', 8, 0, 0),
+                ('appointments', 202501, 12, 'Treatment', 'Completed', 72, 0, 0),
+                ('treatment', 202501, 12, 'Fixture Treatment', 'Completed', 11, 0, 0),
+                ('treatment', 202501, 12, 'Fixture Treatment', 'Planned', 1, 0, 0),
+                ('billing', 202601, 0, '', '', 1250, 3, 0),
+                ('receivable', 202601, 0, '', '', 250, 0, 0),
+                ('vendor', 0, 0, 'Fixture Vendor', '', 25, 0, 128),
+                ('inventory', 202501, 0, 'SKU-001', 'Category One', 52, 0, 0),
+                ('inventory', 202502, 0, 'SKU-001', 'Category One', 103, 0, 0),
+            ]
+            for row in rows:
+                connection.execute(
+                    'INSERT INTO kc_dashboard_rollup VALUES (%s,%s,%s,%s,%s,%s,%s,%s)', row
+                )
+            connection.commit()
 
     def setUp(self):
         self.client = self.app.test_client()
@@ -95,6 +124,33 @@ class ProductionTests(unittest.TestCase):
         self.login('1', self.passwords['1'])
         for view in ('overview', 'finance', 'operations', 'inventory', 'treatment'):
             self.assertEqual(self.client.get('/dashboard?view='+view, base_url='https://localhost').status_code, 200)
+
+    def test_dashboard_uses_warehouse_filters_and_tab_specific_dates(self):
+        self.login('1', self.passwords['1'])
+        def page(query):
+            response = self.client.get('/dashboard' + query, base_url='https://localhost')
+            self.assertEqual(response.status_code, 200)
+            return response.get_data(as_text=True)
+
+        overview = page('')
+        self.assertIn('<option selected>2025</option>', overview)
+        self.assertIn('Visits<b>127</b>', overview)
+        self.assertIn('2.5 hrs', overview)
+        self.assertIn('10.0%', overview)
+        self.assertIn('Fixture Diagnosis', overview)
+        self.assertIn('Fixture Department', page('?view=operations&dept=12'))
+        self.assertIn('No records match', page('?year=2025&month=12'))
+        self.assertIn('Fixture Treatment', page('?view=treatment'))
+        finance = page('?view=finance')
+        self.assertIn('<option selected>2026</option>', finance)
+        self.assertIn('$250.00', finance)
+        self.assertIn('Fixture Vendor', finance)
+        self.assertIn('$128.00', finance)
+        inventory = page('?view=inventory')
+        self.assertIn('SKU-001', inventory)
+        self.assertIn('<td>103.0</td>', inventory)
+        self.assertIn('<td>52.0</td>', page('?view=inventory&month=1'))
+        self.assertIn('No records match', page('?view=inventory&year=2026'))
 
     def test_authorized_patient_create_persists(self):
         self.login('2', self.passwords['2'])
