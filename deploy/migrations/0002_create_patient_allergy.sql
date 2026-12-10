@@ -6,4 +6,4 @@ CREATE TABLE patient_allergy (
   PRIMARY KEY (patient_id, allergy_id),
   FOREIGN KEY (patient_id) REFERENCES patient(id),
   FOREIGN KEY (allergy_id) REFERENCES allergy(id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
