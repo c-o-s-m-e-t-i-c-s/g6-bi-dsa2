@@ -175,6 +175,14 @@ class ProductionTests(unittest.TestCase):
         self.assertIn('Antibiotic',page('?view=treatment'))
         self.assertIn('Distinct patients',page('?view=operations'))
 
+    def test_dashboard_falls_back_when_warehouse_access_is_denied(self):
+        self.login('1', self.passwords['1'])
+        with patch.object(self.module, 'report', side_effect=pymysql.OperationalError(1142, 'fixture denial')):
+            response = self.client.get('/dashboard?view=finance', base_url='https://localhost')
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'This view uses monthly totals.', response.data)
+        self.assertEqual(response.headers['Cache-Control'], 'private, no-store')
+
     def test_production_writes_default_off(self):
         self.login('2',self.passwords['2'])
         with self.client.session_transaction() as state:
