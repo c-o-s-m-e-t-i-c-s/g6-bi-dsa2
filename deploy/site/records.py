@@ -339,7 +339,8 @@ def insert_action(db, pid, uid, action, form):
 def registration_ready(db, production):
     if not production:
         return os.getenv("DB_HOST", "") in ("127.0.0.1", "localhost", "::1")
-    return production_ready(db) and {
+    registration_approved = os.getenv("KC_PATIENT_REGISTRATION_APPROVED") == "1"
+    return (registration_approved or production_ready(db)) and {
         ("audit_log", "INSERT"),
         ("patient", "INSERT"),
         ("patient", "UPDATE"),

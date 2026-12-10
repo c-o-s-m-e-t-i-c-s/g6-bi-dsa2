@@ -143,5 +143,8 @@ After approval the application account needs SELECT on those tables, direct tabl
 approved clinical table and audit_log, and the existing registration grants including UPDATE(code) on patient.
 Grant SELECT on the operational reference tables. The application uses the current account's visible direct
 grants for its production controls. Set KC_CLINICAL_WRITES_APPROVED=1 only after migration and grant review.
+To enable only Add Patient, set `KC_PATIENT_REGISTRATION_APPROVED=1` and leave the general clinical-write switch unset.
+Registration can save a catalog allergy when the app account has SELECT on both allergy tables and INSERT
+on `patient_allergy`. Populating the catalog requires a separate reviewed import of reference labels.
 Loopback development uses available local tables. Run the integration suite only against a fresh isolated
 schema. No migration, permission change or deployment is part of opening a report.

@@ -209,15 +209,44 @@ class ProductionTests(unittest.TestCase):
                     db.execute(sql)
             db.execute((deploy_dir / 'migrations/0003_patient_prescription.sql').read_text())
             db.execute((deploy_dir / 'maintenance/reconcile_patient_prescription.sql').read_text())
+            db.execute((deploy_dir / 'migrations/0004_add_patient_blood_type.sql').read_text())
             db.execute("INSERT INTO allergy(name) VALUES ('Test allergen')")
+            db.execute("INSERT INTO allergy(name) VALUES ('Registration fixture allergen')")
             db.commit()
+
+        origin = 'https://localhost'
+        production_grants = {
+            ('patient', 'INSERT'), ('patient', 'UPDATE'), ('audit_log', 'INSERT'),
+            ('patient_allergy', 'INSERT'), ('visit', 'INSERT'),
+        }
+        with patch.dict(os.environ, {'KC_PATIENT_REGISTRATION_APPROVED': '1', 'KC_CLINICAL_WRITES_APPROVED': '0'}), \
+                patch.object(self.module.records, 'direct_grants', return_value=production_grants):
+            form = self.client.get('/add-patient', base_url=origin)
+            self.assertIn(b'name="blood_type"', form.data)
+            self.assertIn(b'name="allergy_name_1"', form.data)
+            created = self.client.post('/add-patient', base_url=origin, data={
+                'csrf': csrf, 'first_name': 'Synthetic', 'last_name': 'Action',
+                'birthdate': '01/02/1990', 'contact': '09123456789', 'sex': 'Female',
+                'blood_type': 'O+', 'allergy_name_1': 'Registration fixture allergen',
+                'allergy_severity_1': 'Mild', 'allergy_reaction_1': 'Fixture reaction',
+            }, follow_redirects=True)
+            self.assertIn(b'Record saved', created.data)
+            with closing(Database('BOOTSTRAP_DB_')) as db:
+                patient = db.execute("SELECT id, blood_type FROM patient WHERE full_name='Synthetic Action'").fetchone()
+                pid = patient[0]
+                self.assertEqual(patient[1], 'O+')
+                allergy = db.execute(
+                    'SELECT name, severity, reaction FROM patient_allergy JOIN allergy ON allergy.id=allergy_id WHERE patient_id=%s',
+                    (pid,),
+                ).fetchone()
+                self.assertEqual(tuple(allergy), ('Registration fixture allergen', 'Mild', 'Fixture reaction'))
+            for action in ('visit', 'patient_allergy'):
+                blocked = self.client.post(f'/patients/{pid}/actions/{action}', base_url=origin, data={'csrf': csrf})
+                self.assertEqual(blocked.status_code, 403)
+
         with patch.object(self.module,'PRODUCTION',False):
             def post(path,**values):
-                return self.client.post(path,base_url='https://localhost',data={'csrf':csrf,**values},follow_redirects=True)
-            created=post('/add-patient',first_name='Synthetic',last_name='Action',birthdate='01/02/1990',contact='09123456789',sex='Female')
-            self.assertIn(b'Record saved',created.data)
-            with closing(Database('BOOTSTRAP_DB_')) as db:
-                pid=db.execute("SELECT id FROM patient WHERE full_name='Synthetic Action'").fetchone()[0]
+                return self.client.post(path,base_url=origin,data={'csrf':csrf,**values},follow_redirects=True)
             def action(kind,**values): return post(f'/patients/{pid}/actions/{kind}',**values).data
             self.assertIn(b'Record saved',action('visit',department_id=1,visit_date='2025-01-01',diagnosis='Fixture diagnosis'))
             with closing(Database('BOOTSTRAP_DB_')) as db:

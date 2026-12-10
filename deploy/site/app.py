@@ -174,9 +174,10 @@ def parse_allergies(f, errs):
 @login_required()
 def add_patient():
     form = request.form if request.method == "POST" else {}; errs = {}
-    allowed = records.writable(db(), PRODUCTION)
     registration = records.registration_ready(db(), PRODUCTION)
-    ready = registration and 'patient_allergy' in allowed and allergies_ready()
+    ready = registration and (
+        not PRODUCTION or ("patient_allergy", "INSERT") in records.direct_grants(db())
+    ) and allergies_ready()
     blood_ready = records.blood_type_available(db())
     if request.method == "POST" and not registration: abort(403)
     if request.method == "POST":
