@@ -1,7 +1,7 @@
 import os, re, secrets, hashlib
 import pymysql
 from mysql_store import Database, SCHEMA, connection_options, verify_schema
-from warehouse_dashboard import COLUMNS, TABLE
+from warehouse_dashboard import COLUMNS, TABLE, dashboard_data
 from native_report import report
 import records
 from pathlib import Path
@@ -301,7 +301,14 @@ def dashboard():
         if start>end: abort(400)
     except ValueError: abort(400)
     number=max(1,min(999999,request.args.get('page',1,type=int)))
-    cards,panels,more=report(db(),view,start,end,number)
+    connection = db()
+    try:
+        cards,panels,more=report(connection,view,start,end,number)
+    except pymysql.Error as error:
+        if error.args[0] not in (1142, 1146):
+            raise
+        rollup = dashboard_data(connection, request.args, view)
+        return render_template('rollup_dashboard.html', d=rollup, page='dash'), {'Cache-Control': 'private, no-store'}
     return render_template('dashboard.html',cards=cards,panels=panels,more=more,n=number,view=view,
         start=request.args.get('start',''),end=request.args.get('end',''),page='dash'),{'Cache-Control':'private, no-store'}
 
