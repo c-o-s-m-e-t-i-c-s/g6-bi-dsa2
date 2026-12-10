@@ -1,0 +1,10 @@
+{% macro chart(c,title) %}
+<div class="native-chart-scroll"><svg class="native-chart" viewBox="0 0 {{c.width}} {{c.height}}" role="img" aria-label="{{title}}">
+{% for l in c.lines %}<line x1="{{l.x1}}" y1="{{l.y1}}" x2="{{l.x2}}" y2="{{l.y2}}" stroke="{{'#637786' if l.major else '#dce4e9'}}"/>{% endfor %}
+{% for r in c.rects %}<rect x="{{r.x}}" y="{{r.y}}" width="{{r.w}}" height="{{r.h}}" fill="{{r.color}}"><title>{{r.tip}}</title></rect>{% endfor %}
+{% for color,points in c.paths %}<polyline fill="none" stroke="{{color}}" stroke-width="2" points="{% for x,y in points %}{{x}},{{y}} {% endfor %}"/>{% endfor %}
+{% for d in c.dots %}<circle cx="{{d.x}}" cy="{{d.y}}" r="3" fill="{{d.color}}"><title>{{d.tip}}</title></circle>{% endfor %}
+{% for t in c.texts %}<text x="{{t.x}}" y="{{t.y}}" text-anchor="{{t.anchor}}" fill="#173849" font-size="11">{{t.label}}<title>{{t.full}}</title></text>{% endfor %}
+</svg></div>
+{% if c.legend %}<div class="native-legend">{% for label,color in c.legend %}<span><i style="background:{{color}}"></i>{{label}}</span>{% endfor %}</div>{% endif %}
+{% endmacro %}

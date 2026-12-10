@@ -17,7 +17,8 @@ class MySQLUnitTests(unittest.TestCase):
         row = Row(['id', 'issued', 'amount'], (3, date(2026, 1, 2), Decimal('12.50')))
         self.assertEqual(row['id'], 3)
         self.assertEqual(row[1], '2026-01-02')
-        self.assertEqual(tuple(row), (3, '2026-01-02', 12.5))
+        self.assertEqual(tuple(row), (3, '2026-01-02', Decimal('12.50')))
+        self.assertIsInstance(row['amount'], Decimal)
 
     def test_remote_production_requires_verified_tls(self):
         environment = {'APP_ENV': 'production', 'DB_HOST': 'rds.example.invalid',

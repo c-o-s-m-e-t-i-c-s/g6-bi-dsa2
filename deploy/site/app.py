@@ -3,6 +3,7 @@ import pymysql
 from mysql_store import Database, SCHEMA, connection_options, verify_schema
 from warehouse_dashboard import COLUMNS, TABLE, dashboard_data
 from native_report import report
+from extensions import init_cache, historical_report
 import records
 from pathlib import Path
 from contextlib import closing
@@ -16,6 +17,7 @@ from uuid import UUID
 from flask import Flask, g, render_template, request, redirect, url_for, session, flash, abort
 
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parent))
+init_cache(app)
 PRODUCTION = os.environ.get('APP_ENV') == 'production'
 app.secret_key = os.environ.get("SECRET_KEY", "dev-change-me")
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
@@ -122,8 +124,8 @@ def e403(e): return render_template("msg.html", title="Admin access only", text=
 def e404(e): return render_template("msg.html", title="Page not found", text="That page does not exist."), 404
 
 def one(sql, *a): return db().execute(sql, a).fetchone()[0] or 0
-def money(v): return f"${v:,.2f}"
-app.jinja_env.filters["money"] = money
+from formatters import money, register_filters
+register_filters(app)
 
 @app.route("/")
 def home():
@@ -254,7 +256,21 @@ def patients():
         choices['patient_allergy','allergy_id'] = [(r[0],r[1]) for r in db().execute('SELECT id,name FROM allergy ORDER BY name')]
     return render_template("patients.html", rows=rows[:25], more=len(rows)>25, q=q,status=status,n=page_no,page='patients',
             can_archive=bool(data and origin=="live" and not data["p"]["archived"] and session["role"]=="Admin" and records.archive_allowed(db(),PRODUCTION)),
-            history_available=history_available,record=data,origin=origin,pid=pid,enabled=enabled,actions=records.ACTIONS,choices=choices,dates=records.DATES), {"Cache-Control":"private, no-store"}
+            section_titles=records.SECTION_TITLES.get(origin, ()),history_available=history_available,record=data,origin=origin,pid=pid,enabled=enabled,actions=records.ACTIONS,choices=choices,dates=records.DATES), {"Cache-Control":"private, no-store"}
+
+@app.get('/patients/<origin>/<int:pid>/section/<int:section_id>')
+@login_required()
+def patient_section(origin, pid, section_id):
+    titles = records.SECTION_TITLES.get(origin, ())
+    if not 0 < pid < 2**32 or not 0 <= section_id < len(titles):
+        abort(404)
+    if origin == 'history' and not records.table_available(db(), 'dim_patient'):
+        abort(503)
+    result = records.detail(db(), origin, pid, titles[section_id])
+    if result is None:
+        abort(404)
+    title, columns, values = result
+    return render_template('_patient_section.html', title=title, columns=columns, values=values), {'Cache-Control': 'private, no-store'}
 
 @app.get('/patients/<int:pid>')
 @login_required()
@@ -313,18 +329,19 @@ def dashboard():
     if view=='overview': return redirect(url_for('dashboard',view='finance'))
     if view not in ('finance','inventory','operations','treatment'): abort(404)
     try:
+        default_start = (date.today() - timedelta(days=365)).isoformat()
         start=date.fromisoformat(request.args.get('start') or '1900-01-01')
         end=date.fromisoformat(request.args.get('end') or '2099-12-31')
         if start>end: abort(400)
     except ValueError: abort(400)
     number=max(1,min(999999,request.args.get('page',1,type=int)))
-    connection = db()
     try:
-        cards,panels,more=report(connection,view,start,end,number)
+        cards,panels,more=historical_report(
+            lambda: report(db(),view,start,end,number), view,start,end,number)
     except pymysql.Error as error:
         if error.args[0] not in (1142, 1146):
             raise
-        rollup = dashboard_data(connection, request.args, view)
+        rollup = dashboard_data(db(), request.args, view)
         return render_template('rollup_dashboard.html', d=rollup, page='dash'), {'Cache-Control': 'private, no-store'}
     return render_template('dashboard.html',cards=cards,panels=panels,more=more,n=number,view=view,
         start=request.args.get('start',''),end=request.args.get('end',''),page='dash'),{'Cache-Control':'private, no-store'}

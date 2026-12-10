@@ -1,6 +1,7 @@
 """Read-only reports. All date predicates operate on integer warehouse date keys."""
 
 from datetime import date
+from performance import measure
 
 AGE = """CASE WHEN YEAR(CURRENT_DATE)-YEAR(p.date_of_birth)<=12 THEN 'Child 0-12'
  WHEN YEAR(CURRENT_DATE)-YEAR(p.date_of_birth)<=17 THEN 'Teen 13-17'
@@ -30,15 +31,19 @@ def report(db, view, start, end, page):
     bounds = tuple(int(d.strftime("%Y%m%d")) for d in (start, end))
     cards, panels = [], []
 
-    def rows(sql, args=bounds):
-        return [tuple(r) for r in db.execute(sql, args)]
+    def rows(sql, args=bounds, label="SQL query"):
+        with measure(f"{view}: {label}"):
+            return [tuple(r) for r in db.execute(sql, args)]
 
     def card(title, sql, fmt="number"):
-        value = rows(sql)[0][0]
+        value = rows(sql, label=title)[0][0]
         cards.append((title, value, fmt))
 
+
     def panel(title, columns, sql, kind="table", args=bounds):
-        panels.append((title, columns, rows(sql, args), kind))
+        panels.append(
+            (title, columns, rows(sql, args, label=title), kind)
+    )
 
     def trend(title, table, key, amount):
         panel(
@@ -77,7 +82,7 @@ def report(db, view, start, end, page):
         card(
             "Total vendors payable",
             PAYABLE
-            + "SELECT COALESCE(SUM(payment_due),0) FROM terms WHERE position_no=1",
+            + "SELECT COALESCE(ROUND(SUM(payment_due),2),0) FROM terms WHERE position_no=1",
             "money",
         )
         panel(
@@ -86,14 +91,26 @@ def report(db, view, start, end, page):
             "SELECT vendor_name,SUM(vendor_payment_amt) total FROM fact_vendor_payment JOIN dim_vendor USING(vendor_key) WHERE payment_date_key BETWEEN %s AND %s GROUP BY vendor_name ORDER BY total DESC,vendor_name LIMIT 10",
             "bar",
         )
-        trend("Payment revenue", "fact_payment", "payment_date_key", "payment_amount")
+        panel(
+            "Total billed revenue vs. payment revenue",
+            ("Month", "Total billed revenue", "Payment revenue"),
+            """SELECT period, SUM(billed), SUM(paid) FROM (
+              SELECT bill_date_key DIV 100 period, SUM(bill_amt) billed, 0 paid
+              FROM fact_billing WHERE bill_date_key BETWEEN %s AND %s GROUP BY 1
+              UNION ALL SELECT medbill_date_key DIV 100, SUM(medbill_amt), 0
+              FROM fact_medbill WHERE medbill_date_key BETWEEN %s AND %s GROUP BY 1
+              UNION ALL SELECT payment_date_key DIV 100, 0, SUM(payment_amount)
+              FROM fact_payment WHERE payment_date_key BETWEEN %s AND %s GROUP BY 1
+            ) monthly GROUP BY period ORDER BY period""",
+            "lines", bounds * 3,
+        )
         panel(
             "Vendor payable tracker",
             ("Vendor", "Due date", "Status", "Owed"),
             PAYABLE.replace(
                 "PARTITION BY supply_id", "PARTITION BY vendor_key,supply_id"
             )
-            + "SELECT vendor_name,MAX(payment_date_key),'Incomplete',SUM(IF(position_no=1,payment_due,0)) FROM terms JOIN dim_vendor USING(vendor_key) GROUP BY vendor_name ORDER BY vendor_name LIMIT %s OFFSET %s",
+            + "SELECT vendor_name,MAX(payment_date_key),'Incomplete',ROUND(SUM(IF(position_no=1,payment_due,0)),2) FROM terms JOIN dim_vendor USING(vendor_key) GROUP BY vendor_name ORDER BY vendor_name LIMIT %s OFFSET %s",
             "paged",
             paged,
         )
@@ -126,14 +143,13 @@ def report(db, view, start, end, page):
     elif view == "operations":
         visits = " FROM fact_visit v JOIN dim_patient p USING(patient_key) WHERE visit_date_key BETWEEN %s AND %s"
         appt = " FROM fact_appointment JOIN dim_appointment_status USING(appointment_status_key) WHERE appointment_date_key BETWEEN %s AND %s"
-        card(
-            "Total patient visits",
-            "SELECT COUNT(DISTINCT visit_ref_no) FROM fact_visit WHERE visit_date_key BETWEEN %s AND %s",
-        )
-        card(
-            "Average length of stay (hours)",
-            "SELECT AVG((FLOOR(TO_SECONDS(visit_exit)/60)-FLOOR(TO_SECONDS(visit_entry)/60))/60) FROM fact_visit WHERE visit_date_key BETWEEN %s AND %s",
-        )
+        visits_total, stay = rows(
+            "SELECT COUNT(DISTINCT visit_ref_no),"
+            "AVG((FLOOR(TO_SECONDS(visit_exit)/60)-FLOOR(TO_SECONDS(visit_entry)/60))/60) "
+            "FROM fact_visit WHERE visit_date_key BETWEEN %s AND %s"
+        )[0]
+        cards.extend([("Total patient visits", visits_total, "number"),
+                      ("Average length of stay (hours)", stay, "number")])
         card(
             "Cancellation and no-show rate",
             "SELECT COALESCE(100*AVG(appointment_status_desc IN ('Cancelled','No-show')),0)"
@@ -196,18 +212,13 @@ def report(db, view, start, end, page):
     else:
         source = " FROM fact_treatment" + STATUS
         period = " WHERE treatment_date_key BETWEEN %s AND %s"
-        card("Total treatments", "SELECT COUNT(*)" + source + period)
-        for title, status in [
-            ("Treatment completion rate", "Completed"),
-            ("Treatment failure rate", "Failed"),
-        ]:
-            card(
-                title,
-                f"SELECT COALESCE(100*AVG(treatment_status_desc='{status}'),0)"
-                + source
-                + period,
-                "percent",
-            )
+        total, completed, failed = rows(
+            "SELECT COUNT(*),COALESCE(100*AVG(treatment_status_desc='Completed'),0),"
+            "COALESCE(100*AVG(treatment_status_desc='Failed'),0)" + source + period
+        )[0]
+        cards.extend([("Total treatments", total, "number"),
+                      ("Treatment completion rate", completed, "percent"),
+                      ("Treatment failure rate", failed, "percent")])
         total_visits = rows(
             "SELECT COUNT(DISTINCT visit_ref_no) FROM fact_visit WHERE visit_date_key BETWEEN %s AND %s"
         )[0][0]
