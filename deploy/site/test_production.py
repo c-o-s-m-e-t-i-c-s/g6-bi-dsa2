@@ -199,9 +199,13 @@ class ProductionTests(unittest.TestCase):
         self.assertIn(b'$1,000.00',historical.data)
         self.assertNotIn(b'Update record',historical.data)
         with closing(Database('BOOTSTRAP_DB_')) as db:
-            for name in ('0002_patient_allergy.sql','0003_patient_prescription.sql'):
-                for sql in (Path(__file__).parent/'migrations'/'drafts'/name).read_text().split(';'):
-                    if 'CREATE TABLE' in sql: db.execute(sql)
+            deploy_dir = Path(__file__).resolve().parents[1]
+            allergy_draft = deploy_dir / 'site/migrations/drafts/0002_patient_allergy.sql'
+            for sql in allergy_draft.read_text().split(';'):
+                if 'CREATE TABLE' in sql:
+                    db.execute(sql)
+            db.execute((deploy_dir / 'migrations/0003_patient_prescription.sql').read_text())
+            db.execute((deploy_dir / 'maintenance/reconcile_patient_prescription.sql').read_text())
             db.execute("INSERT INTO allergy(name) VALUES ('Test allergen')")
             db.commit()
         with patch.object(self.module,'PRODUCTION',False):
@@ -220,6 +224,12 @@ class ProductionTests(unittest.TestCase):
             self.assertIn(b'Record saved',action('appointment',appt_date='2099-01-01',type='Diagnosis',status='Scheduled'))
             self.assertIn(b'Record saved',action('patient_allergy',allergy_id=1,severity='Mild',reaction='Rash'))
             self.assertIn(b'Record saved',action('patient_prescription',medicine='Fixture medicine',dosage='Fixture dose',frequency='Fixture frequency',prescribed_on='2025-01-01'))
+            with closing(Database('BOOTSTRAP_DB_')) as db:
+                prescription = db.execute(
+                    'SELECT medicine, prescribed_on, medicine_type FROM patient_prescription WHERE patient_id=%s',
+                    (pid,),
+                ).fetchone()
+                self.assertEqual(tuple(prescription), ('Fixture medicine', '2025-01-01', None))
             self.assertIn(b'$80.00',action('invoice',amount='100',paid='20',issued='2025-01-01'))
             self.assertIn(b'$50.00',action('invoice',amount='0',paid='30',issued='2025-01-02'))
             self.assertIn(b'exceeds the outstanding balance',action('invoice',amount='0',paid='51',issued='2025-01-03'))
@@ -252,6 +262,25 @@ class ProductionTests(unittest.TestCase):
         for path in ('/patients', '/patients/1'):
             self.assertEqual(self.client.get(path).status_code, 302)
     
+class PrescriptionPermissionsTest(unittest.TestCase):
+    def test_prescription_approval_only_enables_prescription_saves(self):
+        import records
+        grants = {
+            ("audit_log", "INSERT"),
+            ("patient_prescription", "SELECT"),
+            ("patient_prescription", "INSERT"),
+            ("visit", "INSERT"),
+        }
+        with patch.dict(os.environ, {"KC_PRESCRIPTION_WRITES_APPROVED": "1"}), \
+                patch.object(records, "production_ready", return_value=False), \
+                patch.object(records, "table_available", return_value=True), \
+                patch.object(records, "direct_grants", return_value=grants):
+            self.assertEqual(records.writable(None, True), {"patient_prescription"})
+            self.assertFalse(records.registration_ready(None, True))
+            grants.remove(("audit_log", "INSERT"))
+            self.assertEqual(records.writable(None, True), set())
+
+
 class PatientCodeTest(unittest.TestCase):
     def test_retries_then_gives_up(self):
         from unittest.mock import MagicMock, patch

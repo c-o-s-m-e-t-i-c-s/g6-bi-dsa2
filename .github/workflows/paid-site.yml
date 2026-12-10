@@ -81,6 +81,8 @@ jobs:
           cp -R deploy/site/app.py deploy/site/mysql_store.py deploy/site/warehouse_dashboard.py \
             deploy/site/bootstrap_mysql.py deploy/site/seed_data.py \
             deploy/site/native_report.py deploy/site/records.py \
+            deploy/site/chart_utils.py deploy/site/db_pool.py deploy/site/extensions.py \
+            deploy/site/formatters.py deploy/site/performance.py \
             deploy/site/migrations deploy/site/templates deploy/site/static "$runtime/app/"
           (cd "$runtime/app" && python -c "import app")
           python .github/scripts/package_webapp.py --root "$runtime" --out artifact/site.tar.gz --project kchospital --repository-id 1425166838 --revision "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --run-attempt "$GITHUB_RUN_ATTEMPT"

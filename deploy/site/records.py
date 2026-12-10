@@ -36,11 +36,12 @@ DATES = {"appt_date", "visit_date", "issued", "prescribed_on"}
 
 
 def table_available(db, table):
+    columns = "medicine, dosage, frequency, prescribed_on" if table == "patient_prescription" else "1"
     try:
-        db.execute(f"SELECT 1 FROM {table} LIMIT 0")
+        db.execute(f"SELECT {columns} FROM {table} LIMIT 0")
         return True
     except pymysql.Error as exc:
-        if exc.args[0] in (1146, 1142):
+        if exc.args[0] in (1054, 1142, 1146):
             return False
         raise
 
@@ -84,12 +85,16 @@ def archive_allowed(db, production):
 
 def writable(db, production):
     if production:
-        if not production_ready(db):
+        clinical_approved = production_ready(db)
+        prescriptions_approved = os.getenv("KC_PRESCRIPTION_WRITES_APPROVED") == "1"
+        if not (clinical_approved or prescriptions_approved):
             return set()
         grants = direct_grants(db)
         if ("audit_log", "INSERT") not in grants:
             return set()
         permitted = {table for table, privilege in grants if privilege == "INSERT"}
+        if not clinical_approved:
+            permitted &= {"patient_prescription"}
     elif os.getenv("DB_HOST", "") in ("localhost", "127.0.0.1", "::1"):
         permitted = set(ACTIONS)
     else:
