@@ -1,14 +1,7 @@
-# 0002 allergy rollout (NOT APPROVED)
+# Draft allergy rollout
 
-1. Back up the schema.
-2. Run `0002_patient_allergy.sql` once as the schema operator.
-3. Grant the runtime account (replace user and host with the real ones):
-
-```sql
-GRANT SELECT, INSERT ON `2026_3dsa_6_kchospital`.`allergy` TO 'runtime_user'@'host';
-GRANT SELECT, INSERT ON `2026_3dsa_6_kchospital`.`patient_allergy` TO 'runtime_user'@'host';
-```
-
-No UPDATE, DELETE or DDL. The form enables itself once SELECT works.
-Allergies can be entered at registration only.
-Do not add these tables to `PROJECTIONS` before step 3, or `/health/` fails.
+After approval, the schema operator applies 0002 and provisions the allergy catalog.
+The website reads the catalog and inserts the selected allergy into patient_allergy
+during registration or from an operational patient record. The app account needs
+SELECT on allergy and SELECT and INSERT on patient_allergy. See the production
+approval flag and the separate 0003 prescription draft in the site README.

@@ -25,7 +25,7 @@ on `department`, `staff`, `patient`, `visit`, `appointment`, `treatment`, `invoi
 `vendor_bill`, `supply`, and `audit_log`; INSERT on `patient` and `audit_log`;
 UPDATE of only `patient.code`. Grant no DDL, DELETE, grant management, or cross-schema
 permissions. Also grant SELECT on the derived `kc_dashboard_rollup` table for the
-staff dashboard. The app uses aggregate rows from that table. Use fully qualified table names when provisioning grants. Database
+existing readiness check. The native reports also require SELECT on the warehouse facts and dimensions named in native_report.py and records.py. Use fully qualified table names when provisioning grants. Database
 names contain underscores: verify MySQL `partial_revokes`, escaped wildcard
 behavior, actual grants and active roles before using schema-level grants.
 
@@ -120,24 +120,28 @@ is passed to tests. A fresh service is required for each rerun.
 After CI passes, verify matching Linux Gunicorn startup, verified RDS TLS and actual
 grants, host environment, public HTTPS and authorized staff login separately.
 
-## Staff dashboard warehouse refresh
+## Native reports and patient records
 
-The staff dashboard reads aggregated data from the imported star schema through
-the `kc_dashboard_rollup` reporting table. The public homepage and patient
-entry use the existing operational tables. The reporting step does not publish
-patient identifiers or change operational records. Date filters default to the
-latest year of data for each tab. Department filters apply to visits and related
-treatment and diagnosis counts, and to appointments through the doctor's
-department. Billing has no department relationship. Receivables use completed
-payments joined by patient and bill reference. Vendor balances use the full
-import and reconcile installments once per vendor and supply. Inventory shows
-the latest recorded on-hand quantity within the selected period. The warehouse
-has no supported waiting-time, readmission or reorder-threshold fields.
+Admin login opens Finance. The other Admin pages are Operational, Treatment and Inventory.
+The date controls filter the inclusive range of each fact's own date key. Empty controls show the full history.
+Staff login opens Patients. Both roles can search historical and operational records there.
+The historical source has no archive flag, so its patients appear in Active and All with a Historical label.
+Patient sections show up to 100 rows each. Historical appointment countdowns use the dataset as-of date.
+Operational countdowns use the database current date. Operational appointment entries retain the signed-in staff ID.
+A treatment requires a visit belonging to the selected patient. To record a payment on an existing
+balance enter zero billed and the payment amount. The invoice table tracks the patient-level balance.
 
-After loading an approved warehouse update, run
-`deploy/warehouse/refresh_dashboard.py` separately from application deployment.
-Run it as the authorized database operator with TLS-verified connectivity,
-`--schema 2026_3dsa_6_kchospital`, `--host` and `--ca`. Supply the operator's
-JSON credentials privately on stdin. A per-schema lock prevents overlapping
-refreshes. The script validates the staged visit totals before committing the
-replacement in one transaction. This refresh belongs outside CI migrations.
+### Database access
+
+Grant read-only access to the referenced warehouse tables and the existing rollup. The report queries
+read the facts directly because distinct patients, distinct vendor supplies and range-specific stock
+thresholds cannot be reconstructed from monthly totals. The application never runs a warehouse refresh.
+
+Keep KC_CLINICAL_WRITES_APPROVED unset on RDS until approval. Drafts 0002 and 0003 are
+operator-reviewed, additive changes outside automatic startup. The allergy catalog needs approved entries.
+After approval the application account needs SELECT on those tables, direct table-level INSERT on each
+approved clinical table and audit_log, and the existing registration grants including UPDATE(code) on patient.
+Grant SELECT on the operational reference tables. The application uses the current account's visible direct
+grants for its production controls. Set KC_CLINICAL_WRITES_APPROVED=1 only after migration and grant review.
+Loopback development uses available local tables. Run the integration suite only against a fresh isolated
+schema. No migration, permission change or deployment is part of opening a report.

@@ -1,1 +1,1 @@
-{% extends "base.html" %}{% block body %}<div class="bgpage"><div class="card"><h2 class="it">Add a patient record</h2>{% include "_patient_form.html" %}</div></div>{% endblock %}
+{% extends "base.html" %}{% block body %}<div class="bgpage"><div class="card"><h2 class="it">Add a patient record</h2>{% if registration %}{% include "_patient_form.html" %}{% else %}<p>Patient registration is disabled for this database account.</p>{% endif %}</div></div>{% endblock %}

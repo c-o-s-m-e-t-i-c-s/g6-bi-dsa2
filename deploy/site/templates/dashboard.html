@@ -1,43 +1,21 @@
-{% extends "base.html" %}{% block body %}{% macro pie(a,b,la,lb) %}{% set t=(a+b) or 1 %}<div class="pie" style="background:conic-gradient(var(--mid) 0 {{(b/t*100)|round(1)}}%,var(--pale) 0)"></div><div class="leg"><i style="background:var(--pale)"></i>{{la}} ({{a}}) <i style="background:var(--mid)"></i>{{lb}} ({{b}})</div>{% endmacro %}
-<div class="dwrap"><div class="dash"><aside class="side"><img src="{{ url_for('static',filename='img/logo.png') }}" alt="Kacchan Care Hospital">
-{% for v,l in [('overview','Hospital Overview'),('finance','Finance'),('operations','Operations'),('inventory','Inventory'),('treatment','Treatment')] %}
-<a href="{{ url_for('dashboard',view=v,year=d.year,month=d.month,dept=d.dept) }}" class="{{'on' if d.view==v}} {{'lock' if v in ('finance','inventory') and role!='Admin'}}" {{'title="Admin only"' if v in ('finance','inventory') and role!='Admin'}}>{{l}}</a>{% endfor %}
-{% if role == 'Admin' and has_admin_report %}
-<a href="{{ url_for('admin_power_bi') }}">Admin Power BI Report</a>
-{% endif %}
-<form method="get"><input type="hidden" name="view" value="{{d.view}}">
-<label for="y">Year</label><select id="y" name="year" onchange="this.form.submit()">{% for y in d.years %}<option {{'selected' if y|string==d.year}}>{{y}}</option>{% endfor %}</select>
-<label for="m">Month</label><select id="m" name="month" onchange="this.form.submit()"><option>All</option>{% for i in range(1,13) %}<option value="{{i}}" {{'selected' if d.month==i|string}}>{{ ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][i-1] }}</option>{% endfor %}</select>
-{% if d.view not in ('finance','inventory') %}<label for="d">Department</label><select id="d" name="dept" onchange="this.form.submit()"><option>All</option>{% for x in d.depts %}<option value="{{x.id}}" {{'selected' if d.dept==x.id|string}}>{{x.name}}</option>{% endfor %}</select>{% endif %}<noscript><button class="btn">Apply</button></noscript></form></aside>
-<main class="main"><h2><b>Dashboard</b> {{ d.view|title }}</h2>
-{% if not d.has_data %}<div class="cc"><p>No records match these filters.</p></div>{% else %}
-<div class="dg">
-{% if d.view in ('overview','operations') %}
-<div class="k2"><div><em></em>Total No. of Patient Visits<b>{{ '{:,}'.format(d.visits) }}</b></div><div><em></em>Average Length of Stay<b>{{ (d.los|string ~ ' hrs') if d.los is not none else '—' }}</b></div></div>
-<div class="k2"><div><em></em>Average Waiting Time<b><span title="Waiting time is unavailable in the source data.">—</span></b></div><div><em></em>Appointment Cancellation or No-Show Rate<b>{{ (d.noshow|string ~ '%') if d.noshow is not none else '—' }}</b></div></div>
-<div class="k2"><div><em></em>Readmission Rate<b><span title="Readmission rate is unavailable in the source data.">—</span></b></div><div><em></em>Treatment completion<b>{{ (d.comp|string ~ '%') if d.comp is not none else '—' }}</b></div></div>
-<div class="k2"><div><em></em>Outstanding Accounts Receivable<b class="m">{{d.ar|money}}</b></div><div><em></em>Vendor Accounts Payable<b class="m">{{d.ap|money}}</b></div></div>
-<div class="cc sexc"><h3>Visits by Patient Sex</h3>{{ pie(d.sex.get('Female',0), d.sex.get('Male',0),'Female','Male') }}</div>
-<div class="cc" style="grid-column:span 20"><h3>No. of Visits by Month</h3>{{ bars(d.trend) }}</div>
-<div class="cc" style="grid-column:span 20"><h3>Appointments by Type</h3>{{ pie(d.appt.get('Treatment',0), d.appt.get('Diagnosis',0),'Treatment','Diagnosis') }}</div>
-<div class="cc" style="grid-column:span 20"><h3>Treatments by Completion</h3>{{ bars(d.treat[:12],200,true) }}<div class="leg"><i class="sc0"></i>Completed<i class="sc1"></i>Partial<i class="sc2"></i>On Hold<i class="sc3"></i>Failed<i class="sc4"></i>Other</div></div>
-<div class="cc" style="grid-column:span 30"><h3>Most Common Diagnoses</h3>{{ bars(d.dx[:12]) }}</div>
-<div class="cc" style="grid-column:span 30"><h3>Visits by Patient Age Group</h3>{{ bars(d.ages,200,false,12) }}</div>
-{% for key,title in [('gender_patients','Sex'),('age_patients','Age Group')] %}<div class="cc" style="grid-column:span 30"><h3>Monthly Distinct Patients by {{title}}</h3>{% if d.distinct[key] %}<div class="scroll"><table><tr><th>Month</th><th>{{title}}</th><th>Distinct patients</th></tr>{% for r in d.distinct[key] %}<tr><td>{{r.month}}</td><td>{{r.label}}</td><td>{{'{:,}'.format(r.quantity|int)}}</td></tr>{% endfor %}</table></div><small>Do not add months: a patient can appear in several.</small>{% else %}<p>Not available until the reporting table is refreshed.</p>{% endif %}</div>{% endfor %}
-{% if d.view=='operations' %}<div class="cc" style="grid-column:span 30"><h3>Visits by Department</h3>{{ bars(d.byDept) }}</div><div class="cc" style="grid-column:span 30"><h3>Appointments by Status</h3>{{ bars(d.astat) }}</div>{% endif %}
-{% elif d.view=='treatment' %}
-<div class="k2"><div><em></em>Treatment completion<b>{{ (d.comp|string ~ '%') if d.comp is not none else '—' }}</b></div></div><div class="k2"><div><em></em>Total Visits<b>{{d.visits}}</b></div></div><div class="k2"><div><em></em>Total Treatments<b>{{ '{:,}'.format(d.treatments) }}</b></div></div><div class="k2"><div><em></em>Treatment failure<b>{{ (d.failed|string ~ '%') if d.failed is not none else '—' }}</b></div></div>
-<div class="cc" style="grid-column:span 60"><h3>Most Common Treatments by Completion</h3>{{ bars(d.treat[:12],240,true) }}<div class="leg"><i class="sc0"></i>Completed<i class="sc1"></i>Partial<i class="sc2"></i>On Hold<i class="sc3"></i>Failed<i class="sc4"></i>Other</div></div>
-{% elif d.view=='finance' %}
-<div class="k2"><div><em></em>Outstanding Accounts Receivable<b class="m">{{d.ar|money}}</b></div></div><div class="k2"><div><em></em>Vendor Accounts Payable<b class="m">{{d.ap|money}}</b></div></div>
-<div class="cc" style="grid-column:span 60"><h3>Billed Amount by Month</h3>{{ bars(d.monthly,220) }}</div>
-<div class="cc" style="grid-column:span 60"><h3>Vendor Payables Across the Full Dataset</h3><div style="overflow-x:auto"><table><tr><th>Vendor</th><th>Billed</th><th>Outstanding</th></tr>{% for v in d.vendors %}<tr><td>{{v.vendor}}</td><td>{{v.billed|money}}</td><td>{{v.outstanding|money}}</td></tr>{% endfor %}</table></div></div>
-{% else %}
-<div class="cc" style="grid-column:span 60"><h3>Last Recorded Stock by SKU</h3><div style="overflow-x:auto"><table><tr><th>Supply</th><th>Category</th><th>Stock</th></tr>{% for s in d.supplies %}<tr><td>{{s.name}}</td><td>{{s.category}}</td><td>{{s.stock}}</td></tr>{% endfor %}</table></div></div>
-{% endif %}</div>
-{% if d.view in ('finance', 'inventory') and (d.page > 1 or d.has_next) %}
-<nav aria-label="Dashboard results pages">
-{% if d.page > 1 %}<a class="btn" href="{{ url_for('dashboard', view=d.view, year=d.year, month=d.month, dept=d.dept, page=d.page-1) }}">Previous</a>{% endif %}
-{% if d.has_next %}<a class="btn" href="{{ url_for('dashboard', view=d.view, year=d.year, month=d.month, dept=d.dept, page=d.page+1) }}">Next</a>{% endif %}
-</nav>{% endif %}
-{% endif %}</main></div></div>{% endblock %}
+{% extends 'base.html' %}
+{% block body %}
+<main class="bgpage"><div class="card report-shell"><aside><h1>Admin dashboard</h1>
+<nav class="report-tabs" aria-label="Dashboard sections">{% for key,label in [('finance','Finance'),('operations','Operational'),('treatment','Treatment'),('inventory','Inventory')] %}<a class="{{'current' if view==key}}" href="{{url_for('dashboard',view=key,start=start,end=end)}}">{{label}}</a>{% endfor %}<a href="{{url_for('patients')}}">Patient records</a></nav>
+<form class="fg" method="get"><input type="hidden" name="view" value="{{view}}"><label>From<input type="date" name="start" value="{{start}}"></label><label>Through<input type="date" name="end" value="{{end}}"></label><button class="btn">Apply dates</button></form></aside><article>
+<div class="metric-grid">{% for title,val,fmt in cards %}<div>{{title}}<strong>{{'—' if val is none else (val|money if fmt=='money' else ('{:,.2f}'.format(val).rstrip('0').rstrip('.')~('%' if fmt=='percent' else '')))}}</strong>{% set targets={'Incomplete payments':(20,'≤','%'),'Cancellation and no-show rate':(15,'≤','%'),'Average waiting time (minutes)':(15,'≤',' min'),'Treatment completion rate':(80,'≥','%'),'Treatment failure rate':(10,'≤','%')} %}{% if title in targets and val is not none %}{% set bound,op,unit=targets[title] %}<small>Target {{op}} {{bound}}{{unit}} · {{'On track' if (val<=bound if op=='≤' else val>=bound) else 'Outside target'}}</small>{% endif %}</div>{% endfor %}</div>
+<div class="panel-grid">{% for title,columns,values,kind in panels %}<section><h2>{{title}}</h2>
+{% if not values %}<p>No records match these dates.</p>{% else %}
+{% if kind=='bar' %}{% set maximum=values|map(attribute=1)|max or 1 %}{% for label,value in values %}<div class="barrow"><span>{{label}}</span><svg viewBox="0 0 100 9" preserveAspectRatio="none" aria-hidden="true"><rect width="{{100*value/maximum}}" height="9"/></svg><b>{{'{:,.2f}'.format(value).rstrip('0').rstrip('.')}}</b></div>{% endfor %}
+{% elif kind in ('line','lines','combo') %}
+{% set width=440 %}{% set mx=([values|map(attribute=1)|max,values|map(attribute=2)|max]|max if kind=='lines' else values|map(attribute=1)|max) or 1 %}
+<svg class="trend" viewBox="0 0 480 150" role="img" aria-label="{{title}}"><path d="M20 10 V130 H460" stroke="#8898a9" fill="none"/>
+{% for series in range(1,columns|length) %}{% set scale=100 if kind=='combo' and series==2 else mx %}
+{% if kind=='combo' and series==1 %}{% for row in values %}<rect x="{{20+loop.index0*width/(values|length)}}" y="{{130-115*row[series]/scale}}" width="{{0.65*width/(values|length)}}" height="{{115*row[series]/scale}}"/>{% endfor %}
+{% else %}<polyline fill="none" stroke="{{'#d07616' if series==2 else '#17658b'}}" stroke-width="2" points="{% for row in values %}{{20+loop.index0*width/([1,values|length-1]|max)}},{{130-115*row[series]/scale}} {% endfor %}"/>
+{% for row in values %}<circle cx="{{20+loop.index0*width/([1,values|length-1]|max)}}" cy="{{130-115*row[series]/scale}}" r="2" fill="{{'#d07616' if series==2 else '#17658b'}}"><title>{{row[0]}} · {{columns[series]}} {{row[series]}}</title></circle>{% endfor %}{% endif %}{% endfor %}</svg>
+<p>{{values[0][0]}} – {{values[-1][0]}} · {{columns[1]}}{% if columns|length>2 %} (blue) · {{columns[2]}} (orange){% endif %}</p>
+{% elif kind in ('stack','diverging') %}{% set colors=['#135782','#db9540','#8e415f','#7569a7','#308c8f','#93aa49','#656e7b'] %}{% set labels=values|map(attribute=1)|unique|sort %}{% set bands=values|groupby(0) %}{% set scale=namespace(maximum=1) %}{% for group,series in bands %}{% set scale.maximum=[scale.maximum,series|sum(attribute=2)]|max %}{% endfor %}{% for group,series in bands %}<div class="statusrow"><span>{{group}}</span>{% if kind=='stack' %}{% set total=series|sum(attribute=2) %}<svg viewBox="0 0 100 8" preserveAspectRatio="none"><title>{{group}}, {{total}} treatments</title>{% set ns=namespace(x=0) %}{% for _,label,v in series %}<rect x="{{ns.x}}" width="{{100*v/scale.maximum}}" height="8" style="fill:{{colors[labels.index(label)%7]}}"><title>{{label}} · {{v}}</title></rect>{% set ns.x=ns.x+100*v/scale.maximum %}{% endfor %}</svg> {{total}}{% else %}{% set maxabs=values|map(attribute=2)|map('abs')|max or 1 %}<svg viewBox="0 0 100 25" preserveAspectRatio="none"><path d="M50 0v25" stroke="#667" stroke-width=".4"/>{% for _,label,v in series %}<rect x="{{50+[0,v*49/maxabs]|min}}" y="{{3*loop.index0}}" width="{{(v*49/maxabs)|abs}}" height="2.5" style="fill:{{colors[labels.index(label)%7]}}"><title>{{label}} · {{v|round(4)}}</title></rect>{% endfor %}</svg>{% endif %}</div>{% endfor %}<p>{% for label in labels %}<span style="color:{{colors[loop.index0%7]}}">■</span> {{label}} {% endfor %}</p>{% endif %}
+{% if kind not in ('table','paged') %}<details><summary>View chart data</summary>{% endif %}
+<div class="scroll"><table><tr>{% for col in columns %}<th>{{col}}</th>{% endfor %}</tr>{% for row in values %}<tr>{% for val in row %}<td>{{val if val is not none else '—'}}</td>{% endfor %}</tr>{% endfor %}</table></div>{% if kind not in ('table','paged') %}</details>{% endif %}{% endif %}
+{% if kind=='paged' %}{% if n>1 %}<a href="{{url_for('dashboard',view=view,start=start,end=end,page=n-1)}}">Previous</a>{% endif %} {% if more %}<a href="{{url_for('dashboard',view=view,start=start,end=end,page=n+1)}}">Next</a>{% endif %}{% endif %}</section>{% endfor %}</div></article></div></main>{% endblock %}
