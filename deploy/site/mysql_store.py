@@ -3,6 +3,8 @@ import os
 from datetime import date, datetime
 
 import pymysql
+from db_pool import checkout
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 SCHEMA = '2026_3dsa_6_kchospital'
 PROJECTIONS = {
@@ -68,7 +70,13 @@ class Result:
 
 class Database:
     def __init__(self, prefix='DB_'):
-        self.connection = pymysql.connect(**connection_options(prefix))
+        options = connection_options(prefix)
+        self.pooled = prefix == 'DB_'
+        try:
+            self.connection = (checkout(lambda: pymysql.connect(**options))
+                               if self.pooled else pymysql.connect(**options))
+        except PoolTimeout as exc:
+            raise pymysql.OperationalError(2003, 'Database connection pool exhausted') from exc
 
     def execute(self, sql, parameters=()):
         with self.connection.cursor() as cursor:

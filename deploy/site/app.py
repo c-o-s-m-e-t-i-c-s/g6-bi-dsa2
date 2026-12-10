@@ -3,6 +3,7 @@ import pymysql
 from mysql_store import Database, SCHEMA, connection_options, verify_schema
 from warehouse_dashboard import COLUMNS, TABLE, dashboard_data
 from native_report import report
+from extensions import init_cache, historical_report
 import records
 from pathlib import Path
 from contextlib import closing
@@ -16,6 +17,7 @@ from uuid import UUID
 from flask import Flask, g, render_template, request, redirect, url_for, session, flash, abort
 
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parent))
+init_cache(app)
 PRODUCTION = os.environ.get('APP_ENV') == 'production'
 app.secret_key = os.environ.get("SECRET_KEY", "dev-change-me")
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
@@ -333,13 +335,13 @@ def dashboard():
         if start>end: abort(400)
     except ValueError: abort(400)
     number=max(1,min(999999,request.args.get('page',1,type=int)))
-    connection = db()
     try:
-        cards,panels,more=report(connection,view,start,end,number)
+        cards,panels,more=historical_report(
+            lambda: report(db(),view,start,end,number), view,start,end,number)
     except pymysql.Error as error:
         if error.args[0] not in (1142, 1146):
             raise
-        rollup = dashboard_data(connection, request.args, view)
+        rollup = dashboard_data(db(), request.args, view)
         return render_template('rollup_dashboard.html', d=rollup, page='dash'), {'Cache-Control': 'private, no-store'}
     return render_template('dashboard.html',cards=cards,panels=panels,more=more,n=number,view=view,
         start=request.args.get('start',''),end=request.args.get('end',''),page='dash'),{'Cache-Control':'private, no-store'}
