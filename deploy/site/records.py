@@ -81,17 +81,30 @@ def department_diagnoses(db):
         if dept_name.casefold() in by_name:
             by_name[dept_name.casefold()].add(diag)
 
-    # 2. Warehouse fact_diagnosis (if dim_department / dim_diagnosis exist)
+    # 2. Warehouse fact_diagnosis (auto-detects the name column in dim_department)
     if all(table_available(db, t) for t in ("fact_diagnosis", "dim_diagnosis", "dim_department")):
-        for dept_name, diag in db.execute(
-            "SELECT DISTINCT dep.department_name, TRIM(diag.diagnosis_desc) "
-            "FROM fact_diagnosis f "
-            "JOIN dim_department dep ON dep.department_key = f.department_key "
-            "JOIN dim_diagnosis diag ON diag.diagnosis_key = f.diagnosis_key "
-            "WHERE diag.diagnosis_desc IS NOT NULL AND TRIM(diag.diagnosis_desc) <> ''"
-        ):
-            if dept_name.casefold() in by_name:
-                by_name[dept_name.casefold()].add(diag)
+        cols = {
+            r[0]
+            for r in db.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = DATABASE() AND table_name = 'dim_department'"
+            )
+        }
+        dept_col = next((c for c in ("department_desc", "department_name", "name") if c in cols), None)
+        if dept_col:
+            try:
+                for dept_name, diag in db.execute(
+                    f"SELECT DISTINCT dep.{dept_col}, TRIM(diag.diagnosis_desc) "
+                    "FROM fact_diagnosis f "
+                    "JOIN dim_department dep ON dep.department_key = f.department_key "
+                    "JOIN dim_diagnosis diag ON diag.diagnosis_key = f.diagnosis_key "
+                    "WHERE diag.diagnosis_desc IS NOT NULL AND TRIM(diag.diagnosis_desc) <> ''"
+                ):
+                    if dept_name and dept_name.casefold() in by_name:
+                        by_name[dept_name.casefold()].add(diag)
+            except pymysql.Error as exc:
+                if exc.args[0] not in (1054, 1146, 1142):
+                    raise
 
     result = {}
     for dept_id, dept_name in depts.items():
