@@ -53,67 +53,6 @@ def blood_type_available(db):
             return False
         raise
 
-DEFAULT_DIAGNOSES = (
-    "Hypertension",
-    "Type 2 Diabetes",
-    "Upper Respiratory Infection",
-    "Acute Bronchitis",
-    "Gastritis",
-    "Migraine",
-    "Asthma",
-    "Urinary Tract Infection",
-    "Allergic Rhinitis",
-    "Dermatitis",
-)
-
-
-def department_diagnoses(db):
-    """Map each department_id (as str) to distinct diagnoses from SQL tables, plus 'Other'."""
-    depts = {str(r[0]): r[1] for r in db.execute("SELECT id, name FROM department ORDER BY name")}
-    by_name = {name.casefold(): set() for name in depts.values()}
-
-    # 1. Operational visit table
-    for dept_name, diag in db.execute(
-        "SELECT DISTINCT d.name, TRIM(v.diagnosis) FROM visit v "
-        "JOIN department d ON d.id = v.department_id "
-        "WHERE v.diagnosis IS NOT NULL AND TRIM(v.diagnosis) <> ''"
-    ):
-        if dept_name.casefold() in by_name:
-            by_name[dept_name.casefold()].add(diag)
-
-    # 2. Warehouse fact_diagnosis (auto-detects the name column in dim_department)
-    if all(table_available(db, t) for t in ("fact_diagnosis", "dim_diagnosis", "dim_department")):
-        cols = {
-            r[0]
-            for r in db.execute(
-                "SELECT column_name FROM information_schema.columns "
-                "WHERE table_schema = DATABASE() AND table_name = 'dim_department'"
-            )
-        }
-        dept_col = next((c for c in ("department_desc", "department_name", "name") if c in cols), None)
-        if dept_col:
-            try:
-                for dept_name, diag in db.execute(
-                    f"SELECT DISTINCT dep.{dept_col}, TRIM(diag.diagnosis_desc) "
-                    "FROM fact_diagnosis f "
-                    "JOIN dim_department dep ON dep.department_key = f.department_key "
-                    "JOIN dim_diagnosis diag ON diag.diagnosis_key = f.diagnosis_key "
-                    "WHERE diag.diagnosis_desc IS NOT NULL AND TRIM(diag.diagnosis_desc) <> ''"
-                ):
-                    if dept_name and dept_name.casefold() in by_name:
-                        by_name[dept_name.casefold()].add(diag)
-            except pymysql.Error as exc:
-                if exc.args[0] not in (1054, 1146, 1142):
-                    raise
-
-    result = {}
-    for dept_id, dept_name in depts.items():
-        items = sorted(by_name.get(dept_name.casefold()) or DEFAULT_DIAGNOSES)
-        if "Other" not in items:
-            items.append("Other")
-        result[dept_id] = items
-    return result
-
 def direct_grants(db, patient_column="code"):
     grantee = "CONCAT(QUOTE(SUBSTRING_INDEX(CURRENT_USER(),'@',1)),'@',QUOTE(SUBSTRING_INDEX(CURRENT_USER(),'@',-1)))"
     return {
@@ -348,11 +287,6 @@ def insert_action(db, pid, uid, action, form):
                 raise ValueError("Select a listed option.")
             value = raw
         values[field] = value
-    if action == "visit":
-        dept_map = department_diagnoses(db)
-        allowed_diags = dept_map.get(str(values["department_id"]), ["Other"])
-        if values["diagnosis"] not in allowed_diags:
-            raise ValueError("Select a listed diagnosis for the chosen department.")
     if action == "treatment":
         if not db.execute(
             "SELECT id FROM visit WHERE id=%s AND patient_id=%s FOR SHARE",

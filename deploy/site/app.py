@@ -252,11 +252,9 @@ def patients():
         choices['treatment','visit_id'] = [(r[0],r[1]) for r in db().execute("SELECT id,CONCAT(visit_date,' #',id) FROM visit WHERE patient_id=%s ORDER BY visit_date DESC,id DESC",(pid,))]
     if 'patient_allergy' in enabled:
         choices['patient_allergy','allergy_id'] = [(r[0],r[1]) for r in db().execute('SELECT id,name FROM allergy ORDER BY name')]
-    dept_diagnoses = records.department_diagnoses(db()) if 'visit' in enabled else {}
     return render_template("patients.html", rows=rows[:25], more=len(rows)>25, q=q,status=status,n=page_no,page='patients',
-        can_archive=bool(data and origin=="live" and not data["p"]["archived"] and session["role"]=="Admin" and records.archive_allowed(db(),PRODUCTION)),
-        history_available=history_available,record=data,origin=origin,pid=pid,enabled=enabled,actions=records.ACTIONS,choices=choices,dates=records.DATES,
-        dept_diagnoses=dept_diagnoses), {"Cache-Control":"private, no-store"}
+            can_archive=bool(data and origin=="live" and not data["p"]["archived"] and session["role"]=="Admin" and records.archive_allowed(db(),PRODUCTION)),
+            history_available=history_available,record=data,origin=origin,pid=pid,enabled=enabled,actions=records.ACTIONS,choices=choices,dates=records.DATES), {"Cache-Control":"private, no-store"}
 
 @app.get('/patients/<int:pid>')
 @login_required()

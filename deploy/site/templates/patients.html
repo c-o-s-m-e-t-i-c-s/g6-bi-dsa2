@@ -20,24 +20,6 @@
 {% if origin=='live' %}<h3>Update record</h3>{% for key,(label,fields) in actions.items() %}<details><summary>{{label}}</summary>
 {% if key in enabled %}<form class="fg" method="post" action="{{url_for('patient_action',pid=pid,action=key)}}"><input type="hidden" name="csrf" value="{{csrf}}">
 {% for field in fields %}<label>{{field|replace('_',' ')|title}}
-{% if (key,field) in choices or (key,field)==('visit','diagnosis') %}<select required name="{{field}}"{% if (key,field)==('visit','diagnosis') %} id="visit-diagnosis-select" disabled{% endif %}><option value="">{{'Select department first' if (key,field)==('visit','diagnosis') else 'Select'}}</option>{% if (key,field) in choices %}{% for v in choices[key,field] %}{% if v is string %}<option>{{v}}</option>{% else %}<option value="{{v[0]}}">{{v[1]}}</option>{% endif %}{% endfor %}{% endif %}</select>
+{% if (key,field) in choices %}<select required name="{{field}}"><option value="">Select</option>{% for v in choices[key,field] %}{% if v is string %}<option>{{v}}</option>{% else %}<option value="{{v[0]}}">{{v[1]}}</option>{% endif %}{% endfor %}</select>
 {% else %}<input name="{{field}}" type="{{'date' if field in dates else ('number' if field in ('amount','paid') else 'text')}}" {% if field in ('amount','paid') %}min="0" step="0.01" value="0"{% endif %} maxlength="100" {{'required' if field!='reaction'}}>{% endif %}</label>{% endfor %}<button class="btn">Save {{label|lower}}</button></form>
-{% else %}<button disabled>Entry disabled</button>{% endif %}</details>{% endfor %}
-{% if 'visit' in enabled %}<script>
-(function(){
-  const map = {{ dept_diagnoses|tojson }};
-  const diag = document.getElementById('visit-diagnosis-select');
-  const dept = diag && diag.form.querySelector('select[name="department_id"]');
-  if (!dept || !diag) return;
-  dept.addEventListener('change', function(){
-    const list = map[this.value] || [];
-    diag.innerHTML = '<option value="">Select</option>';
-    list.forEach(function(d){
-      const o = document.createElement('option');
-      o.value = o.textContent = d;
-      diag.appendChild(o);
-    });
-    diag.disabled = !this.value;
-  });
-})();
-</script>{% endif %}{% endif %}</article>{% endif %}</div></div></main>{% endblock %}
+{% else %}<button disabled>Entry disabled</button>{% endif %}</details>{% endfor %}{% endif %}</article>{% endif %}</div></div></main>{% endblock %}
