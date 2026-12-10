@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS patient_prescription (
+CREATE TABLE patient_prescription (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   patient_id INT UNSIGNED NOT NULL,
   medicine_name VARCHAR(255) NOT NULL,
