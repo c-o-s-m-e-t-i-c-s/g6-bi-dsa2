@@ -4,6 +4,13 @@ KC Hospital runs as a Flask service on the shared UST EC2 instance behind HTTPS 
 
 The [Deploy web app](https://github.com/c-o-s-m-e-t-i-c-s/g6-bi-dsa2/actions/workflows/paid-site.yml) workflow runs on pushes to `main`. It installs the pinned Python dependencies, tests Flask against isolated MySQL 8.4, and packages only the application runtime. See [the app setup](deploy/site/README.md) for the one-time additive baseline and fictional demo data. Later reviewed migrations go in `deploy/migrations/`.
 
+## Admin Power BI report
+
+Set `KC_POWER_BI_ADMIN_EMBED_URL` in the private service environment on EC2
+to the report's Power BI **Website or portal** secure link. The app adds it
+under the existing staff dashboard for administrators. Viewers also need
+Power BI access to the report. An unset link keeps the report tab hidden.
+
 ## MySQL migrations
 
 Use UTF-8 with LF line endings. Each numbered pair contains one additive `CREATE TABLE`, `ALTER TABLE … ADD`, or `CREATE INDEX` statement and one verification query. Verification must return exactly `1` and check the intended object through `information_schema` with `table_schema = DATABASE()`. For example:

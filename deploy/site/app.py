@@ -9,6 +9,8 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash
 from datetime import date, datetime, timedelta
 from functools import wraps
+from urllib.parse import parse_qs, urlencode, urlsplit
+from uuid import UUID
 from flask import Flask, g, render_template, request, redirect, url_for, session, flash, abort
 
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parent))
@@ -26,6 +28,26 @@ if PRODUCTION:
         raise RuntimeError('Configure individual Werkzeug STAFF_PASSWORD_HASH_1 through _4 values.')
     # One trusted loopback Nginx proxy; it must overwrite X-Forwarded-Proto.
     app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
+
+
+def power_bi_embed_url(value):
+    """Allow only authenticated Power BI reports from the official service."""
+    try:
+        url = urlsplit(value)
+        if url.scheme != 'https' or url.netloc != 'app.powerbi.com' or url.path != '/reportEmbed':
+            return None
+        params = parse_qs(url.query, strict_parsing=True, max_num_fields=12)
+        report_id, = params['reportId']
+        query = {'reportId': str(UUID(report_id)), 'autoAuth': 'true'}
+        if 'ctid' in params:
+            tenant_id, = params['ctid']
+            query['ctid'] = str(UUID(tenant_id))
+    except (KeyError, ValueError):
+        return None
+    return 'https://app.powerbi.com/reportEmbed?' + urlencode(query)
+
+
+POWER_BI_ADMIN_EMBED_URL = power_bi_embed_url(os.getenv('KC_POWER_BI_ADMIN_EMBED_URL', ''))
 
 
 def db():
@@ -78,7 +100,8 @@ def csrf():
     session.setdefault("csrf", secrets.token_hex(16))
     if request.method == "POST" and request.form.get("csrf") != session["csrf"]: abort(400)
 @app.context_processor
-def ctx(): return dict(csrf=session.get("csrf"), user=session.get("name"), role=session.get("role"), production=PRODUCTION)
+def ctx(): return dict(csrf=session.get("csrf"), user=session.get("name"), role=session.get("role"), production=PRODUCTION,
+                            has_admin_report=bool(POWER_BI_ADMIN_EMBED_URL))
 @app.errorhandler(403)
 def e403(e): return render_template("msg.html", title="Admin access only", text="Your role does not have access to this page."), 403
 @app.errorhandler(404)
@@ -140,6 +163,17 @@ def dashboard():
     if view in ("finance", "inventory") and session["role"] != "Admin": abort(403)
     d = dashboard_data(db(), request.args, view)
     return render_template("dashboard.html", d=d, page="dash")
+
+@app.get('/dashboard/power-bi')
+@login_required(admin=True)
+def admin_power_bi():
+    if not POWER_BI_ADMIN_EMBED_URL:
+        abort(404)
+    return render_template(
+        'admin_power_bi.html', report_url=POWER_BI_ADMIN_EMBED_URL,
+        title='Admin Dashboard | Kacchan Care Hospital', page='dash',
+    ), {'Cache-Control': 'private, no-store'}
+
 
 @app.route("/about")
 def about(): return render_template("about.html", page="about")

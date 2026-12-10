@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block body %}
+<main class="power-bi-report">
+  <header class="power-bi-report-header">
+    <h1>Admin Dashboard</h1>
+    <div>
+      <a class="btn" href="{{ url_for('dashboard') }}">Back to Dashboard</a>
+      <a class="btn" href="{{ report_url }}" target="_blank" rel="noopener noreferrer">Open in Power BI</a>
+    </div>
+  </header>
+  <iframe title="KC Hospital Admin Dashboard" src="{{ report_url }}"
+          referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+</main>
+{% endblock %}

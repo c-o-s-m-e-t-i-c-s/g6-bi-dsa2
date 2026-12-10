@@ -14,6 +14,7 @@ warehouse_spec.loader.exec_module(warehouse)
 import unittest
 from unittest.mock import patch
 
+from markupsafe import escape
 from werkzeug.security import generate_password_hash
 
 
@@ -93,6 +94,21 @@ class ProductionTests(unittest.TestCase):
         self.assertIn('HttpOnly', response.headers['Set-Cookie'])
         self.assertEqual(self.client.get('/dashboard?view=finance', base_url='https://localhost').status_code, 200)
         self.assertEqual(self.client.post('/add-patient', base_url='https://localhost', data={}).status_code, 400)
+
+    def test_admin_power_bi_report_requires_admin(self):
+        self.assertEqual(self.client.get('/dashboard/power-bi').status_code, 302)
+        self.login('2', self.passwords['2'])
+        self.assertEqual(self.client.get('/dashboard/power-bi', base_url='https://localhost').status_code, 403)
+        self.login('1', self.passwords['1'])
+        self.assertEqual(self.client.get('/dashboard/power-bi', base_url='https://localhost').status_code, 404)
+        embed = 'https://app.powerbi.com/reportEmbed?reportId=12345678-1234-1234-1234-123456789abc&autoAuth=true'
+        with patch.object(self.module, 'POWER_BI_ADMIN_EMBED_URL', embed):
+            response = self.client.get('/dashboard/power-bi', base_url='https://localhost')
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(escape(embed).encode(), response.data)
+            self.assertEqual(response.headers['Cache-Control'], 'private, no-store')
+            self.assertIn(b'Admin Power BI Report',
+                          self.client.get('/dashboard', base_url='https://localhost').data)
 
     def test_legacy_identity_session_cannot_bypass_password(self):
         with self.client.session_transaction() as state:

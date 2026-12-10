@@ -2,6 +2,9 @@
 <div class="dwrap"><div class="dash"><aside class="side"><img src="{{ url_for('static',filename='img/logo.png') }}" alt="Kacchan Care Hospital">
 {% for v,l in [('overview','Hospital Overview'),('finance','Finance'),('operations','Operations'),('inventory','Inventory'),('treatment','Treatment')] %}
 <a href="{{ url_for('dashboard',view=v,year=d.year,month=d.month,dept=d.dept) }}" class="{{'on' if d.view==v}} {{'lock' if v in ('finance','inventory') and role!='Admin'}}" {{'title="Admin only"' if v in ('finance','inventory') and role!='Admin'}}>{{l}}</a>{% endfor %}
+{% if role == 'Admin' and has_admin_report %}
+<a href="{{ url_for('admin_power_bi') }}">Admin Power BI Report</a>
+{% endif %}
 <form method="get"><input type="hidden" name="view" value="{{d.view}}">
 <label for="y">Year</label><select id="y" name="year" onchange="this.form.submit()">{% for y in d.years %}<option {{'selected' if y|string==d.year}}>{{y}}</option>{% endfor %}</select>
 <label for="m">Month</label><select id="m" name="month" onchange="this.form.submit()"><option>All</option>{% for i in range(1,13) %}<option value="{{i}}" {{'selected' if d.month==i|string}}>{{ ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][i-1] }}</option>{% endfor %}</select>
