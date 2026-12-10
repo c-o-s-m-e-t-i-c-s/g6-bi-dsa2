@@ -313,9 +313,8 @@ def dashboard():
     if view=='overview': return redirect(url_for('dashboard',view='finance'))
     if view not in ('finance','inventory','operations','treatment'): abort(404)
     try:
-        default_start = (date.today() - timedelta(days=365)).isoformat()
-        start = date.fromisoformat(request.args.get('start') or default_start)
-        end = date.fromisoformat(request.args.get('end') or date.today().isoformat())
+        start=date.fromisoformat(request.args.get('start') or '1900-01-01')
+        end=date.fromisoformat(request.args.get('end') or '2099-12-31')
         if start>end: abort(400)
     except ValueError: abort(400)
     number=max(1,min(999999,request.args.get('page',1,type=int)))
