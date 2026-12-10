@@ -59,6 +59,8 @@ class ProductionTests(unittest.TestCase):
                 connection.execute(
                     'INSERT INTO kc_dashboard_rollup VALUES (%s,%s,%s,%s,%s,%s,%s,%s)', row
                 )
+            for sql in Path(__file__).with_name('warehouse_test_fixture.sql').read_text().split(';'):
+                if sql.strip(): connection.execute(sql)
             connection.commit()
 
     def setUp(self):
@@ -82,8 +84,8 @@ class ProductionTests(unittest.TestCase):
 
     def test_individual_passwords_and_role_permissions(self):
         self.assertEqual(self.login('2', self.passwords['1']).status_code, 200)
-        self.assertEqual(self.login('2', self.passwords['2']).status_code, 302)
-        self.assertEqual(self.client.get('/dashboard', base_url='https://localhost').status_code, 200)
+        self.assertEqual(self.login('2', self.passwords['2']).location, '/patients')
+        self.assertEqual(self.client.get('/dashboard', base_url='https://localhost').status_code, 403)
         self.assertEqual(self.client.get('/dashboard?view=finance', base_url='https://localhost').status_code, 403)
         self.assertEqual(self.client.get('/dashboard?view=inventory', base_url='https://localhost').status_code, 403)
 
@@ -113,8 +115,7 @@ class ProductionTests(unittest.TestCase):
             self.assertNotIn(b'Open in Power BI', response.data)
             self.assertNotIn(b'Back to Dashboard', response.data)
             self.assertEqual(response.headers['Cache-Control'], 'private, no-store')
-            self.assertIn(b'Admin Power BI Report',
-                          self.client.get('/dashboard', base_url='https://localhost').data)
+
 
     def test_private_power_bi_link_without_embedded_report(self):
         self.login('1', self.passwords['1'])
@@ -153,7 +154,7 @@ class ProductionTests(unittest.TestCase):
             self.assertGreaterEqual(connection.execute('SELECT COUNT(*) FROM patient').fetchone()[0], 400)
         self.assertEqual(self.client.get('/').status_code, 200)
         self.login('1', self.passwords['1'])
-        for view in ('overview', 'finance', 'operations', 'inventory', 'treatment'):
+        for view in ('finance', 'operations', 'inventory', 'treatment'):
             self.assertEqual(self.client.get('/dashboard?view='+view, base_url='https://localhost').status_code, 200)
 
     def test_dashboard_uses_warehouse_filters_and_tab_specific_dates(self):
@@ -163,77 +164,97 @@ class ProductionTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             return response.get_data(as_text=True)
 
-        overview = page('')
-        self.assertIn('<option selected>2025</option>', overview)
-        self.assertIn('Visits<b>127</b>', overview)
-        self.assertIn('2.5 hrs', overview)
-        self.assertIn('10.0%', overview)
-        self.assertIn('Fixture Diagnosis', overview)
-        self.assertIn('Fixture Department', page('?view=operations&dept=12'))
-        self.assertIn('No records match', page('?year=2025&month=12'))
-        self.assertIn('Fixture Treatment', page('?view=treatment'))
-        finance = page('?view=finance')
-        self.assertIn('<option selected>2026</option>', finance)
-        self.assertIn('$250.00', finance)
-        self.assertIn('Fixture Vendor', finance)
-        self.assertIn('$128.00', finance)
-        inventory = page('?view=inventory')
-        self.assertIn('SKU-001', inventory)
-        self.assertIn('<td>103.0</td>', inventory)
-        self.assertIn('<td>52.0</td>', page('?view=inventory&month=1'))
-        self.assertIn('No records match', page('?view=inventory&year=2026'))
+        self.assertIn('$1,400.00',page(''))
+        self.assertIn('50%',page(''))
+        self.assertIn('$55.00',page(''))
+        self.assertIn('Fixture Vendor',page(''))
+        self.assertIn('SKU-001',page('?view=inventory'))
+        self.assertIn('<td>23.0</td>',page('?view=inventory'))
+        self.assertIn('No records match',page('?view=inventory&end=2020-01-01'))
+        self.assertIn('Not Tolerated',page('?view=treatment'))
+        self.assertIn('Antibiotic',page('?view=treatment'))
+        self.assertIn('Distinct patients',page('?view=operations'))
 
-    def test_authorized_patient_create_persists(self):
-        self.login('2', self.passwords['2'])
+    def test_production_writes_default_off(self):
+        self.login('2',self.passwords['2'])
         with self.client.session_transaction() as state:
-            csrf = state['csrf']
-        response = self.client.post('/add-patient', base_url='https://localhost', data={
-            'csrf': csrf, 'first_name': 'Synthetic', 'middle_name': 'Integration', 'last_name': 'Patient', 'sex': 'Female',
-            'birthdate': '01/02/1990', 'contact': '09123456789', 'insurance': 'None'})
-        self.assertEqual(response.status_code, 302)
-        with closing(Database('BOOTSTRAP_DB_')) as connection:
-            row = connection.execute('SELECT code FROM patient WHERE full_name=%s', ('Synthetic Integration Patient',)).fetchone()
-            self.assertIsNotNone(row)
-            self.assertTrue(row[0].startswith('PT-'))
-        found = self.client.get('/patients?q=Synthetic+Integration', base_url='https://localhost')
-        self.assertIn(b'Synthetic Integration Patient', found.data)
-        self.assertIn(b'Synthetic Integration Patient', self.client.get(response.location, base_url='https://localhost').data)
-        self.assertIn(b'No patients match', self.client.get('/patients?q=%25%25', base_url='https://localhost').data)
+            csrf=state['csrf']
+        for path in ['/add-patient','/patients/1/actions/visit']:
+            self.assertEqual(self.client.post(path,data={'csrf':csrf},base_url='https://localhost').status_code,403)
 
-    def test_allergies_before_and_after_draft_migration(self):
-        self.login('2', self.passwords['2'])
-        def post(last, **extra):
-            with self.client.session_transaction() as state:
-                csrf = state['csrf']
-            return self.client.post('/add-patient', base_url='https://localhost', data={
-                'csrf': csrf, 'first_name': 'Allergy', 'last_name': last, 'sex': 'Male',
-                'birthdate': '01/02/1991', 'contact': '09123456789', **extra})
-        one = {'allergy_name_1': 'Penicillin', 'allergy_severity_1': 'Severe'}
-        self.assertIn(b'Nothing was saved', post('Early', **one).data)
-        sql = Path(__file__).with_name('migrations') / 'drafts' / '0002_patient_allergy.sql'
+    def test_history_and_live_actions(self):
+        self.login('2',self.passwords['2'])
+        with self.client.session_transaction() as state:
+            csrf=state['csrf']
+        historical=self.client.get('/patients?q=1000591L',base_url='https://localhost')
+        self.assertIn(b'14 days',historical.data)
+        self.assertIn(b'$1,000.00',historical.data)
+        self.assertNotIn(b'Update record',historical.data)
         with closing(Database('BOOTSTRAP_DB_')) as db:
-            for statement in sql.read_text().split(';'):
-                if 'CREATE TABLE' in statement:
-                    db.execute(statement)
-        try:
-            response = post('Saved', **one)
-            self.assertEqual(response.status_code, 302)
-            self.assertIn(b'Penicillin: Severe', self.client.get(response.location, base_url='https://localhost').data)
-            self.assertEqual(post('Twice', **one, allergy_name_2='penicillin', allergy_severity_2='Mild').status_code, 200)
-            self.assertEqual(post('Accent', **one, allergy_name_2='Pénicillin', allergy_severity_2='Mild').status_code, 200)
-            self.assertEqual(post('Bad', allergy_name_1='Latex', allergy_severity_1='Huge').status_code, 200)
+            for name in ('0002_patient_allergy.sql','0003_patient_prescription.sql'):
+                for sql in (Path(__file__).parent/'migrations'/'drafts'/name).read_text().split(';'):
+                    if 'CREATE TABLE' in sql: db.execute(sql)
+            db.execute("INSERT INTO allergy(name) VALUES ('Test allergen')")
+            db.commit()
+        with patch.object(self.module,'PRODUCTION',False):
+            def post(path,**values):
+                return self.client.post(path,base_url='https://localhost',data={'csrf':csrf,**values},follow_redirects=True)
+            created=post('/add-patient',first_name='Synthetic',last_name='Action',birthdate='01/02/1990',contact='09123456789',sex='Female')
+            self.assertIn(b'Record saved',created.data)
             with closing(Database('BOOTSTRAP_DB_')) as db:
-                self.assertEqual(db.execute("SELECT COUNT(*) FROM patient WHERE full_name IN "
-                    "('Allergy Early','Allergy Twice','Allergy Accent','Allergy Bad')").fetchone()[0], 0)
-        finally:
+                pid=db.execute("SELECT id FROM patient WHERE full_name='Synthetic Action'").fetchone()[0]
+            def action(kind,**values): return post(f'/patients/{pid}/actions/{kind}',**values).data
+            self.assertIn(b'Record saved',action('visit',department_id=1,visit_date='2025-01-01',diagnosis='Fixture diagnosis'))
             with closing(Database('BOOTSTRAP_DB_')) as db:
-                db.execute('DROP TABLE patient_allergy')
-                db.execute('DROP TABLE allergy')
+                vid=db.execute("SELECT id FROM visit WHERE patient_id=%s",(pid,)).fetchone()[0]
+            self.assertIn(b'Record saved',action('treatment',visit_id=vid,name='Fixture procedure',status='Completed'))
+            self.assertIn(b'belonging to this patient',action('treatment',visit_id=1,name='Invalid',status='Completed'))
+            self.assertIn(b'Record saved',action('appointment',appt_date='2099-01-01',type='Diagnosis',status='Scheduled'))
+            self.assertIn(b'Record saved',action('patient_allergy',allergy_id=1,severity='Mild',reaction='Rash'))
+            self.assertIn(b'Record saved',action('patient_prescription',medicine='Fixture medicine',dosage='Fixture dose',frequency='Fixture frequency',prescribed_on='2025-01-01'))
+            self.assertIn(b'$80.00',action('invoice',amount='100',paid='20',issued='2025-01-01'))
+            self.assertIn(b'$50.00',action('invoice',amount='0',paid='30',issued='2025-01-02'))
+            self.assertIn(b'exceeds the outstanding balance',action('invoice',amount='0',paid='51',issued='2025-01-03'))
+
+    def test_unified_paging_across_sources(self):
+        import records
+        with closing(Database('BOOTSTRAP_DB_')) as db:
+            self.assertFalse(records.master(db,'PT-000001','all',0)[0])
+            count=db.execute("SELECT COUNT(*) FROM patient WHERE archived=0 AND "+records.REGISTERED).fetchone()[0]
+            rows,_=records.master(db,'','active',count-1)
+            self.assertEqual([r['origin'] for r in rows],['live','history'])
+            rows,_=records.master(db,'','active',count)
+            self.assertEqual(rows[0]['code'],'1000591L')
+            self.assertFalse(records.master(db,'1000591L','archived',0)[0])
+            self.assertFalse(records.master(db,'%%','all',0)[0])
+
+    def test_denied_audit_rolls_back_creation(self):
+        self.login('2',self.passwords['2'])
+        with self.client.session_transaction() as state:
+            csrf=state['csrf']
+        with patch.object(self.module,'PRODUCTION',False), patch.object(self.module,'audit',side_effect=pymysql.OperationalError(1142,'fixture denial')):
+            response=self.client.post('/add-patient',base_url='https://localhost',data={
+                'csrf':csrf,'first_name':'Rollback','last_name':'Example','birthdate':'01/02/1990',
+                'sex':'Female','contact':'09123456789'})
+            self.assertIn(b'not saved',response.data)
+        with closing(Database('BOOTSTRAP_DB_')) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM patient WHERE full_name='Rollback Example'").fetchone()[0],0)
 
     def test_guests_cannot_read_patients(self):
         for path in ('/patients', '/patients/1'):
             self.assertEqual(self.client.get(path).status_code, 302)
-
+    
+class PatientCodeTest(unittest.TestCase):
+    def test_retries_then_gives_up(self):
+        from unittest.mock import MagicMock, patch
+        import records
+        db = MagicMock()
+        with patch.object(records, "table_available", return_value=True):
+            db.execute.return_value.fetchone.side_effect = [(1,), None]
+            self.assertRegex(records.new_patient_code(db, 1), r"^[1-9]\d{6}[A-Z]$")
+            db.execute.return_value.fetchone.side_effect = [(1,)] * 10
+            with self.assertRaises(records.pymysql.DataError):
+                records.new_patient_code(db, 1)
 
 if __name__ == '__main__':
     unittest.main()

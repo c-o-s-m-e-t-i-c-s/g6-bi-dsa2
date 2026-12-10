@@ -1,7 +1,9 @@
 import os, re, secrets, hashlib
 import pymysql
 from mysql_store import Database, SCHEMA, connection_options, verify_schema
-from warehouse_dashboard import COLUMNS, TABLE, dashboard_data
+from warehouse_dashboard import COLUMNS, TABLE
+from native_report import report
+import records
 from pathlib import Path
 from contextlib import closing
 import click
@@ -168,7 +170,10 @@ def parse_allergies(f, errs):
 @login_required()
 def add_patient():
     form = request.form if request.method == "POST" else {}; errs = {}
-    ready = allergies_ready()
+    allowed = records.writable(db(), PRODUCTION)
+    registration = records.registration_ready(db(), PRODUCTION)
+    ready = registration and 'patient_allergy' in allowed and allergies_ready()
+    if request.method == "POST" and not registration: abort(403)
     if request.method == "POST":
         errs, name, bd, ct = parse_patient(form)
         allergies = parse_allergies(form, errs)
@@ -179,12 +184,13 @@ def add_patient():
             try:
                 cur = db().execute("INSERT INTO patient(full_name,birthdate,sex,contact,insurance,created_by) VALUES(%s,%s,%s,%s,%s,%s)",
                     (name, bd.isoformat(), form["sex"], ct, form.get("insurance", "").strip() or "None", session["uid"]))
-                pid = cur.lastrowid; code = f"PT-{pid:06d}"
+                pid = cur.lastrowid; code = records.new_patient_code(db(), pid)
                 db().execute("UPDATE patient SET code=%s WHERE id=%s", (code, pid))
                 used = set()
                 for allergen, severity, reaction in allergies:
-                    db().execute("INSERT IGNORE INTO allergy(name) VALUES(%s)", (allergen,))
-                    aid = db().execute("SELECT id FROM allergy WHERE name=%s FOR SHARE", (allergen,)).fetchone()[0]
+                    match = db().execute("SELECT id FROM allergy WHERE name=%s", (allergen,)).fetchone()
+                    if not match: raise pymysql.DataError("Select an existing allergen from the catalog.")
+                    aid = match[0]
                     if aid in used:  # names equal under the database collation
                         raise pymysql.DataError("duplicate allergy")
                     used.add(aid)
@@ -196,14 +202,15 @@ def add_patient():
                 flash("A patient with this name and birthdate already exists." if error.args[0] == 1062 else "The record could not be saved.", "err")
             except pymysql.DataError as error:
                 db().rollback()
-                flash("Two allergy entries are the same. Nothing was saved." if error.args[0] == "duplicate allergy" else "The record has an invalid value and was not saved.", "err")
+                flash("Two allergy entries are the same. Nothing was saved." if error.args[0] == "duplicate allergy" else ("Select an existing allergen from the catalog." if error.args[0]=="Select an existing allergen from the catalog." else "The record has an invalid value and was not saved."), "err")
             except pymysql.Error:
                 db().rollback(); app.logger.exception("Patient save failed")
                 flash("The record was not saved because of a database error. Try again.", "err")
         else:
             flash("Please fix the highlighted fields.", "err")
-    return render_template("add_patient.html", form=form, errs=errs, allergy_ready=ready, severities=SEVERITIES, page="add")
+    return render_template("add_patient.html", form=form, errs=errs, catalog=db().execute("SELECT name FROM allergy ORDER BY name").fetchall() if ready else [], registration=registration, allergy_ready=ready, severities=SEVERITIES, page="add")
 
+@app.get("/dashboard-staff")
 @app.get("/patients")
 @login_required()
 def patients():
@@ -212,36 +219,91 @@ def patients():
     if status not in ("active", "archived", "all"): status = "active"
     raw = request.args.get("page", "1")
     page_no = max(1, int(raw)) if raw.isascii() and raw.isdigit() and len(raw) <= 6 else 1
-    where, args = ["1=1"], []
-    if status != "all": where.append("archived=%s"); args.append(status == "archived")
-    if q:
-        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-        where.append("(full_name LIKE %s OR code LIKE %s OR contact LIKE %s)"); args += [like] * 3
-    rows = db().execute("SELECT id,code,full_name,birthdate,sex,archived FROM patient WHERE " + " AND ".join(where)
-                        + " ORDER BY id DESC LIMIT 26 OFFSET %s", (*args, (page_no - 1) * 25)).fetchall()
-    return render_template("patients.html", rows=rows[:25], more=len(rows) > 25, q=q, status=status,
-                           n=page_no, page="patients"), {"Cache-Control": "private, no-store"}
+    rows,history_available = records.master(db(), q, status, (page_no-1)*25)
+    selected = request.args.get('selected')
+    chosen = re.fullmatch(r'(live|history)-([0-9]{1,10})',selected) if selected else None
+    if selected and not chosen: abort(404)
+    origin, pid = (chosen[1],int(chosen[2])) if chosen else ((rows[0]['origin'], rows[0]['id']) if rows else ('',0))
+    if origin=="history" and not history_available: abort(503)
+    data = records.detail(db(),origin,pid) if pid else None
+    if chosen and not data: abort(404)
+    enabled = records.writable(db(),PRODUCTION) if data and origin=='live' and not data['p']['archived'] else set()
+    choices = dict(records.CHOICES)
+    if 'visit' in enabled:
+        choices['visit','department_id'] = [(r[0],r[1]) for r in db().execute('SELECT id,name FROM department ORDER BY name')]
+    if 'treatment' in enabled:
+        choices['treatment','visit_id'] = [(r[0],r[1]) for r in db().execute("SELECT id,CONCAT(visit_date,' #',id) FROM visit WHERE patient_id=%s ORDER BY visit_date DESC,id DESC",(pid,))]
+    if 'patient_allergy' in enabled:
+        choices['patient_allergy','allergy_id'] = [(r[0],r[1]) for r in db().execute('SELECT id,name FROM allergy ORDER BY name')]
+    return render_template("patients.html", rows=rows[:25], more=len(rows)>25, q=q,status=status,n=page_no,page='patients',
+        can_archive=bool(data and origin=="live" and not data["p"]["archived"] and session["role"]=="Admin" and records.archive_allowed(db(),PRODUCTION)),
+        history_available=history_available,record=data,origin=origin,pid=pid,enabled=enabled,actions=records.ACTIONS,choices=choices,dates=records.DATES), {"Cache-Control":"private, no-store"}
 
-@app.get("/patients/<int:pid>")
+@app.get('/patients/<int:pid>')
 @login_required()
 def patient_detail(pid):
-    p = db().execute("SELECT * FROM patient WHERE id=%s", (pid,)).fetchone()
-    if not p: abort(404)
-    visits = db().execute("SELECT v.visit_date,d.name,v.diagnosis FROM visit v JOIN department d ON d.id=v.department_id "
-                          "WHERE v.patient_id=%s ORDER BY v.visit_date DESC LIMIT 100", (pid,)).fetchall()
-    appts = db().execute("SELECT appt_date,type,status FROM appointment WHERE patient_id=%s ORDER BY appt_date DESC LIMIT 100", (pid,)).fetchall()
-    allergies = db().execute("SELECT a.name,pa.severity,pa.reaction FROM patient_allergy pa JOIN allergy a ON a.id=pa.allergy_id "
-                             "WHERE pa.patient_id=%s ORDER BY a.name", (pid,)).fetchall() if allergies_ready() else None
-    return render_template("patient.html", allergies=allergies, p=p, visits=visits, appts=appts, page="patients"), {"Cache-Control": "private, no-store"}
+    return redirect(url_for('patients',selected=f'live-{pid}'))
 
-@app.route("/dashboard")
+@app.post('/patients/<int:pid>/archive')
+@login_required(admin=True)
+def archive_patient(pid):
+    if not records.archive_allowed(db(), PRODUCTION):
+        abort(403)
+    if request.form.get('confirm') != 'archive':
+        abort(400)
+    try:
+        patient = db().execute(
+            f"SELECT code, archived FROM patient WHERE id=%s AND {records.REGISTERED} FOR UPDATE",
+            (pid,),
+        ).fetchone()
+        if not patient:
+            abort(404)
+        if not patient['archived']:
+            db().execute("UPDATE patient SET archived=1 WHERE id=%s", (pid,))
+            audit("patient_archived", patient['code'])
+        flash(f"Patient {patient['code']} is archived.", "ok")
+    except pymysql.Error:
+        db().rollback()
+        flash("Unable to archive this patient. Check the database permissions.", "err")
+    return redirect(url_for('patients'))
+
+
+@app.post('/patients/<int:pid>/actions/<action>')
 @login_required()
+def patient_action(pid,action):
+    if action not in records.ACTIONS: abort(404)
+    if action not in records.writable(db(),PRODUCTION): abort(403)
+    try:
+        patient=db().execute(f"SELECT code,archived FROM patient WHERE id=%s AND {records.REGISTERED} FOR UPDATE",(pid,)).fetchone()
+        if not patient: abort(404)
+        if patient['archived']: abort(403)
+        records.insert_action(db(),pid,session['uid'],action,request.form)
+        audit('record_'+action,patient['code'])
+        flash('Record saved.','ok')
+    except ValueError as exc:
+        db().rollback()
+        flash(str(exc),'err')
+    except pymysql.Error:
+        db().rollback()
+        flash('The record could not be saved. Check the entry and database permissions.','err')
+    return redirect(url_for('patients',selected=f'live-{pid}'))
+
+@app.get('/dashboard-admin')
+@app.get('/dashboard')
+@login_required(admin=True)
 def dashboard():
-    view = request.args.get("view", "overview")
-    if view not in ("overview", "finance", "operations", "inventory", "treatment"): abort(404)
-    if view in ("finance", "inventory") and session["role"] != "Admin": abort(403)
-    d = dashboard_data(db(), request.args, view)
-    return render_template("dashboard.html", d=d, page="dash")
+    view=request.args.get('view','finance')
+    if view=='overview': return redirect(url_for('dashboard',view='finance'))
+    if view not in ('finance','inventory','operations','treatment'): abort(404)
+    try:
+        start=date.fromisoformat(request.args.get('start') or '1900-01-01')
+        end=date.fromisoformat(request.args.get('end') or '2099-12-31')
+        if start>end: abort(400)
+    except ValueError: abort(400)
+    number=max(1,min(999999,request.args.get('page',1,type=int)))
+    cards,panels,more=report(db(),view,start,end,number)
+    return render_template('dashboard.html',cards=cards,panels=panels,more=more,n=number,view=view,
+        start=request.args.get('start',''),end=request.args.get('end',''),page='dash'),{'Cache-Control':'private, no-store'}
 
 @app.get('/dashboard/power-bi')
 @login_required(admin=True)
@@ -290,7 +352,7 @@ def login():
                 session['auth_version'] = hashlib.sha256(password_hash.encode()).hexdigest()
                 session.permanent = True
             audit("login")
-            nxt = request.args.get("next", ""); return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt else url_for("dashboard"))
+            return redirect(url_for('dashboard' if row['role']=='Admin' else 'patients'))
         flash("Those details do not match an active staff account.", "err")
     return render_template("login.html", form=f, page="login")
 

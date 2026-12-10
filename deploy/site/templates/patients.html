@@ -1,4 +1,25 @@
-{% extends "base.html" %}{% block body %}<div class="bgpage"><div class="card"><h2>Patient records</h2>
-<form method="get" class="fg"><label>Name, patient ID or contact<input name="q" value="{{q}}" maxlength="100"></label><label>Status<select name="status">{% for s in ('active','archived','all') %}<option value="{{s}}" {{'selected' if s==status}}>{{s|title}}</option>{% endfor %}</select></label><button class="btn">Search</button></form>
-<div class="scroll"><table><tr><th>ID</th><th>Name</th><th>Birthdate</th><th>Sex</th><th>Status</th></tr>{% for r in rows %}<tr><td><a href="{{ url_for('patient_detail',pid=r.id) }}">{{r.code or r.id}}</a></td><td>{{r.full_name}}</td><td>{{r.birthdate}}</td><td>{{r.sex or '—'}}</td><td>{{'Archived' if r.archived else 'Active'}}</td></tr>{% else %}<tr><td colspan="5">No patients match this search.</td></tr>{% endfor %}</table></div>
-{% if n>1 %}<a class="btn" href="{{ url_for('patients',q=q,status=status,page=n-1) }}">Previous</a>{% endif %}{% if more %}<a class="btn" href="{{ url_for('patients',q=q,status=status,page=n+1) }}">Next</a>{% endif %}</div></div>{% endblock %}
+{% extends 'base.html' %}
+{% block body %}
+<main class="bgpage"><div class="card">
+<h1>Patient records</h1>
+<form class="fg" method="get"><label>Name, ID or contact<input name="q" value="{{q}}" maxlength="100"></label>
+<label>Status<select name="status">{% for s in ('active','archived','all') %}<option value="{{s}}" {{'selected' if s==status}}>{{s|title}}</option>{% endfor %}</select></label><button class="btn">Search</button></form>
+<div class="records-layout"><section><h2>Registered patients</h2>{% if not history_available %}<p>Historical patient records are unavailable.</p>{% endif %}<div class="scroll"><table><tr><th>Patient ID</th><th>Name</th><th>Record</th></tr>
+{% for r in rows %}<tr><td><a href="{{url_for('patients',q=q,status=status,page=n,selected=r.origin~'-'~r.id)}}">{{r.code or r.id}}</a></td><td>{{r.full_name}}</td><td>{{'Historical' if r.origin=='history' else ('Archived' if r.archived else 'Active')}}</td></tr>{% else %}<tr><td colspan="3">No patients match this search.</td></tr>{% endfor %}</table></div>
+{% if n>1 %}<a href="{{url_for('patients',q=q,status=status,page=n-1)}}">Previous</a>{% endif %} {% if more %}<a href="{{url_for('patients',q=q,status=status,page=n+1)}}">Next</a>{% endif %}</section>
+{% if record %}<article><h2>{{record.p.full_name}}</h2><p>{{record.p.code}} · {{'Historical record' if origin=='history' else 'Operational record'}} · {{record.p.sex or 'Sex unknown'}} · Born {{record.p.birthdate}}</p>
+<p>Age {{record.age if record.age is not none else '—'}} · Blood type {{record.blood or '—'}}{% if origin=='live' %} · Insurance {{record.p.insurance or '—'}} · Contact {{record.p.contact}}{% endif %}</p>
+<div class="metric-grid"><div>Days till next visit<strong>{{record.next_days~' days' if record.next_days else 'No upcoming visit'}}</strong></div><div>Patient bills payable<strong>{{record.balance|money}}</strong></div></div>
+<div class="panel-grid">{% for title,columns,values in record.sections %}<section><h3>{{title}}</h3>
+{% if values is none %}<p>Data unavailable.</p>{% elif values %}<div class="scroll"><table><tr>{% for col in columns %}<th>{{col}}</th>{% endfor %}</tr>{% for row in values %}<tr>{% for x in row %}<td>{{x if x is not none else '—'}}</td>{% endfor %}</tr>{% endfor %}</table></div>{% else %}<p>No entries recorded.</p>{% endif %}</section>{% endfor %}</div>
+{% if can_archive %}<details><summary>Archive patient</summary>
+<form method="post" action="{{url_for('archive_patient',pid=pid)}}">
+<input type="hidden" name="csrf" value="{{csrf}}">
+<p>Archive <strong>{{record.p.full_name}} ({{record.p.code}})</strong>? The patient will move from Active to Archived. Their clinical history will remain available.</p>
+<button class="btn" name="confirm" value="archive">Confirm archive</button></form></details>{% endif %}
+{% if origin=='live' %}<h3>Update record</h3>{% for key,(label,fields) in actions.items() %}<details><summary>{{label}}</summary>
+{% if key in enabled %}<form class="fg" method="post" action="{{url_for('patient_action',pid=pid,action=key)}}"><input type="hidden" name="csrf" value="{{csrf}}">
+{% for field in fields %}<label>{{field|replace('_',' ')|title}}
+{% if (key,field) in choices %}<select required name="{{field}}"><option value="">Select</option>{% for v in choices[key,field] %}{% if v is string %}<option>{{v}}</option>{% else %}<option value="{{v[0]}}">{{v[1]}}</option>{% endif %}{% endfor %}</select>
+{% else %}<input name="{{field}}" type="{{'date' if field in dates else ('number' if field in ('amount','paid') else 'text')}}" {% if field in ('amount','paid') %}min="0" step="0.01" value="0"{% endif %} maxlength="100" {{'required' if field!='reaction'}}>{% endif %}</label>{% endfor %}<button class="btn">Save {{label|lower}}</button></form>
+{% else %}<button disabled>Entry disabled</button>{% endif %}</details>{% endfor %}{% endif %}</article>{% endif %}</div></div></main>{% endblock %}

@@ -103,3 +103,18 @@ html,body{overflow-x:hidden}
 }
 
 .fg select{display:block;width:100%;margin-top:4px;padding:10px;border:1px solid var(--line);border-radius:6px;background:var(--ice);font:inherit}.scroll{overflow-x:auto;margin-bottom:12px}
+
+.report-tabs,.metric-grid,.panel-grid,.records-layout{display:grid;gap:1rem;margin:1rem 0}
+.report-tabs,.metric-grid{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+.report-tabs a{padding:.6rem;color:#174e70;border-bottom:2px solid #c9dbe4}
+.report-tabs .current{font-weight:bold;border-color:#17658b}
+.metric-grid>div,.panel-grid>section{padding:1rem;border:1px solid #cad9df;border-radius:8px;background:#fff;color:#173849;min-width:0}
+.metric-grid strong{display:block;font-size:1.5rem}.panel-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.records-layout{grid-template-columns:minmax(230px,1fr) minmax(0,2fr)}.records-layout>section,.records-layout article{min-width:0}
+.panel-grid h2,.panel-grid h3{font-size:1.05rem}.panel-grid .scroll{max-height:24rem;overflow:auto}
+.barrow,.statusrow{display:grid;grid-template-columns:minmax(6em,1fr) 2fr auto;align-items:center;gap:.4rem;margin:.3rem 0}
+.barrow svg,.statusrow svg{width:100%;height:1rem;fill:#17658b}.statusrow svg{height:1.5rem}.trend{width:100%;fill:#17658b}
+details{padding:.5rem 0}summary{cursor:pointer}.bgpage:has(.records-layout,.report-tabs)>.card{max-width:1520px;width:96%;margin:auto}
+@media(max-width:850px){.records-layout,.panel-grid{grid-template-columns:1fr}}
+.report-shell{display:grid;grid-template-columns:185px minmax(0,1fr);gap:1.4rem}.report-shell aside{border-right:1px solid #d9e4eb;padding-right:1rem}.report-shell aside h1{font-size:1.35rem}.report-shell aside .fg,.report-shell .report-tabs{display:grid;grid-template-columns:1fr}.report-shell .panel-grid h2{font-size:1.1rem}.report-shell article{min-width:0}
+@media(max-width:850px){.report-shell{grid-template-columns:1fr}.report-shell aside{border:0}.report-shell .report-tabs,.report-shell aside .fg{grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}}
