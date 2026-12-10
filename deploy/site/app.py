@@ -129,7 +129,7 @@ app.jinja_env.filters["money"] = money
 def home():
     return render_template("home.html", page="home")
 
-def parse_patient(f):
+def parse_patient(f, blood_ready=False):
     errs = {}; parts = {k: " ".join(f.get(k, "").split()) for k in ("first_name", "middle_name", "last_name")}
     for key, value in parts.items():
         if (not value and key != "middle_name") or len(value) > 80 or (value and not re.fullmatch(r"[A-Za-zÀ-ÿ.\-' ]+", value)):
@@ -141,6 +141,8 @@ def parse_patient(f):
     ct = re.sub(r"[\s\-]", "", f.get("contact", ""))
     if not re.fullmatch(r"09\d{9}", ct): errs["contact"] = "Use format 09XX XXX XXXX."
     if f.get("sex", "") not in ("Female", "Male"): errs["sex"] = "Select a sex."
+    if blood_ready and f.get("blood_type", "") not in records.BLOOD_TYPES:
+        errs["blood_type"] = "Select a blood type."
     if len(f.get("insurance", "").strip()) > 80: errs["insurance"] = "Use 80 characters or fewer."
     return errs, " ".join(v for v in parts.values() if v), bd, ct
 
@@ -173,17 +175,22 @@ def add_patient():
     allowed = records.writable(db(), PRODUCTION)
     registration = records.registration_ready(db(), PRODUCTION)
     ready = registration and 'patient_allergy' in allowed and allergies_ready()
+    blood_ready = records.blood_type_available(db())
     if request.method == "POST" and not registration: abort(403)
     if request.method == "POST":
-        errs, name, bd, ct = parse_patient(form)
+        errs, name, bd, ct = parse_patient(form, blood_ready=blood_ready)
         allergies = parse_allergies(form, errs)
         if allergies and not ready:
             errs["allergies"] = "Allergy storage is unavailable. Nothing was saved."
             flash(errs["allergies"], "err")
         if not errs:
             try:
-                cur = db().execute("INSERT INTO patient(full_name,birthdate,sex,contact,insurance,created_by) VALUES(%s,%s,%s,%s,%s,%s)",
-                    (name, bd.isoformat(), form["sex"], ct, form.get("insurance", "").strip() or "None", session["uid"]))
+                if blood_ready:
+                    cur = db().execute("INSERT INTO patient(full_name,birthdate,sex,blood_type,contact,insurance,created_by) VALUES(%s,%s,%s,%s,%s,%s,%s)",
+                        (name, bd.isoformat(), form["sex"], form["blood_type"], ct, form.get("insurance", "").strip() or "None", session["uid"]))
+                else:
+                    cur = db().execute("INSERT INTO patient(full_name,birthdate,sex,contact,insurance,created_by) VALUES(%s,%s,%s,%s,%s,%s)",
+                        (name, bd.isoformat(), form["sex"], ct, form.get("insurance", "").strip() or "None", session["uid"]))
                 pid = cur.lastrowid; code = records.new_patient_code(db(), pid)
                 db().execute("UPDATE patient SET code=%s WHERE id=%s", (code, pid))
                 used = set()
@@ -208,8 +215,18 @@ def add_patient():
                 flash("The record was not saved because of a database error. Try again.", "err")
         else:
             flash("Please fix the highlighted fields.", "err")
-    return render_template("add_patient.html", form=form, errs=errs, catalog=db().execute("SELECT name FROM allergy ORDER BY name").fetchall() if ready else [], registration=registration, allergy_ready=ready, severities=SEVERITIES, page="add")
-
+    return render_template(
+        "add_patient.html",
+        form=form,
+        errs=errs,
+        catalog=db().execute("SELECT name FROM allergy ORDER BY name").fetchall() if ready else [],
+        registration=registration,
+        allergy_ready=ready,
+        blood_ready=blood_ready,
+        blood_types=records.BLOOD_TYPES,
+        severities=SEVERITIES,
+        page="add",
+    )
 @app.get("/dashboard-staff")
 @app.get("/patients")
 @login_required()
@@ -236,8 +253,8 @@ def patients():
     if 'patient_allergy' in enabled:
         choices['patient_allergy','allergy_id'] = [(r[0],r[1]) for r in db().execute('SELECT id,name FROM allergy ORDER BY name')]
     return render_template("patients.html", rows=rows[:25], more=len(rows)>25, q=q,status=status,n=page_no,page='patients',
-        can_archive=bool(data and origin=="live" and not data["p"]["archived"] and session["role"]=="Admin" and records.archive_allowed(db(),PRODUCTION)),
-        history_available=history_available,record=data,origin=origin,pid=pid,enabled=enabled,actions=records.ACTIONS,choices=choices,dates=records.DATES), {"Cache-Control":"private, no-store"}
+            can_archive=bool(data and origin=="live" and not data["p"]["archived"] and session["role"]=="Admin" and records.archive_allowed(db(),PRODUCTION)),
+            history_available=history_available,record=data,origin=origin,pid=pid,enabled=enabled,actions=records.ACTIONS,choices=choices,dates=records.DATES), {"Cache-Control":"private, no-store"}
 
 @app.get('/patients/<int:pid>')
 @login_required()
@@ -296,8 +313,9 @@ def dashboard():
     if view=='overview': return redirect(url_for('dashboard',view='finance'))
     if view not in ('finance','inventory','operations','treatment'): abort(404)
     try:
-        start=date.fromisoformat(request.args.get('start') or '1900-01-01')
-        end=date.fromisoformat(request.args.get('end') or '2099-12-31')
+        default_start = (date.today() - timedelta(days=365)).isoformat()
+        start = date.fromisoformat(request.args.get('start') or default_start)
+        end = date.fromisoformat(request.args.get('end') or date.today().isoformat())
         if start>end: abort(400)
     except ValueError: abort(400)
     number=max(1,min(999999,request.args.get('page',1,type=int)))

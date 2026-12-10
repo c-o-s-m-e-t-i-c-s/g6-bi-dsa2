@@ -28,7 +28,7 @@ def connection_options(prefix='DB_'):
     options = dict(host=host, port=int(os.getenv(prefix + 'PORT', '3306')),
                    database=name, user=os.environ[prefix + 'USER'],
                    password=os.environ[prefix + 'PASSWORD'], charset='utf8mb4',
-                   connect_timeout=8, read_timeout=30, write_timeout=20,
+                   connect_timeout=10, read_timeout=60, write_timeout=60,
                    autocommit=False, local_infile=False)
     ca = os.getenv(prefix + 'SSL_CA')
     if ca:

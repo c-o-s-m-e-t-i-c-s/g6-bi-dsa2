@@ -153,6 +153,7 @@ CREATE INDEX fact_appointment_ix_3 ON fact_appointment(booked_by_staff_key);
 CREATE INDEX fact_appointment_ix_4 ON fact_appointment(appointment_date_key);
 CREATE INDEX fact_appointment_ix_5 ON fact_appointment(appointment_status_key);
 CREATE INDEX fact_appointment_ix_6 ON fact_appointment(appointment_type_key);
+CREATE INDEX fact_appointment_ix_7 ON fact_appointment(patient_key, appointment_date_key);
 
 -- Populate fact
 INSERT INTO fact_appointment (
@@ -288,6 +289,7 @@ CREATE INDEX fact_visit_ix_3 ON fact_visit(visit_date_key);
 CREATE INDEX fact_visit_ix_4 ON fact_visit(visit_status_key);
 CREATE INDEX fact_visit_ix_5 ON fact_visit(visit_type_key);
 CREATE INDEX fact_visit_ix_6 ON fact_visit(medical_team_id);
+CREATE INDEX fact_visit_ix_7 ON fact_visit(patient_key, visit_date_key);
 
 -- Populate fact
 INSERT INTO fact_visit (
