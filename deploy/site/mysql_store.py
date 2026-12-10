@@ -1,7 +1,6 @@
 """Small MySQL adapter retaining indexed and named access for existing templates."""
 import os
 from datetime import date, datetime
-from decimal import Decimal
 
 import pymysql
 
@@ -41,9 +40,9 @@ def connection_options(prefix='DB_'):
 class Row:
     def __init__(self, columns, values):
         self.columns = columns
-        # Preserve the original presentation model: ISO dates and numeric charts.
+        # Preserve exact MySQL DECIMAL values; dates remain ISO strings.
         self.values = tuple(value.isoformat() if isinstance(value, (date, datetime))
-                            else float(value) if isinstance(value, Decimal) else value
+                            else value
                             for value in values)
 
     def __getitem__(self, key):

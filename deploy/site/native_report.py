@@ -77,7 +77,7 @@ def report(db, view, start, end, page):
         card(
             "Total vendors payable",
             PAYABLE
-            + "SELECT COALESCE(SUM(payment_due),0) FROM terms WHERE position_no=1",
+            + "SELECT COALESCE(ROUND(SUM(payment_due),2),0) FROM terms WHERE position_no=1",
             "money",
         )
         panel(
@@ -86,14 +86,26 @@ def report(db, view, start, end, page):
             "SELECT vendor_name,SUM(vendor_payment_amt) total FROM fact_vendor_payment JOIN dim_vendor USING(vendor_key) WHERE payment_date_key BETWEEN %s AND %s GROUP BY vendor_name ORDER BY total DESC,vendor_name LIMIT 10",
             "bar",
         )
-        trend("Payment revenue", "fact_payment", "payment_date_key", "payment_amount")
+        panel(
+            "Total billed revenue vs. payment revenue",
+            ("Month", "Total billed revenue", "Payment revenue"),
+            """SELECT period, SUM(billed), SUM(paid) FROM (
+              SELECT bill_date_key DIV 100 period, SUM(bill_amt) billed, 0 paid
+              FROM fact_billing WHERE bill_date_key BETWEEN %s AND %s GROUP BY 1
+              UNION ALL SELECT medbill_date_key DIV 100, SUM(medbill_amt), 0
+              FROM fact_medbill WHERE medbill_date_key BETWEEN %s AND %s GROUP BY 1
+              UNION ALL SELECT payment_date_key DIV 100, 0, SUM(payment_amount)
+              FROM fact_payment WHERE payment_date_key BETWEEN %s AND %s GROUP BY 1
+            ) monthly GROUP BY period ORDER BY period""",
+            "lines", bounds * 3,
+        )
         panel(
             "Vendor payable tracker",
             ("Vendor", "Due date", "Status", "Owed"),
             PAYABLE.replace(
                 "PARTITION BY supply_id", "PARTITION BY vendor_key,supply_id"
             )
-            + "SELECT vendor_name,MAX(payment_date_key),'Incomplete',SUM(IF(position_no=1,payment_due,0)) FROM terms JOIN dim_vendor USING(vendor_key) GROUP BY vendor_name ORDER BY vendor_name LIMIT %s OFFSET %s",
+            + "SELECT vendor_name,MAX(payment_date_key),'Incomplete',ROUND(SUM(IF(position_no=1,payment_due,0)),2) FROM terms JOIN dim_vendor USING(vendor_key) GROUP BY vendor_name ORDER BY vendor_name LIMIT %s OFFSET %s",
             "paged",
             paged,
         )

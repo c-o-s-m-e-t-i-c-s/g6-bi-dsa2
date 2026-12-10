@@ -122,8 +122,8 @@ def e403(e): return render_template("msg.html", title="Admin access only", text=
 def e404(e): return render_template("msg.html", title="Page not found", text="That page does not exist."), 404
 
 def one(sql, *a): return db().execute(sql, a).fetchone()[0] or 0
-def money(v): return f"${v:,.2f}"
-app.jinja_env.filters["money"] = money
+from formatters import money, register_filters
+register_filters(app)
 
 @app.route("/")
 def home():
