@@ -140,12 +140,24 @@ def report(db, view, start, end, page):
             + appt,
             "percent",
         )
-        card(
-            "Average waiting time (minutes)",
-            """SELECT AVG(ABS(TIME_TO_SEC(TIME(v.visit_entry))-TIME_TO_SEC(a.appt))/60)
-         FROM fact_visit v JOIN (SELECT patient_key,appointment_date_key,MIN(appointment_time) appt FROM fact_appointment
-         WHERE appointment_date_key BETWEEN %s AND %s GROUP BY patient_key,appointment_date_key HAVING COUNT(DISTINCT appointment_time)=1) a
-         ON a.patient_key=v.patient_key AND a.appointment_date_key=v.visit_date_key""",
+        cards.append(
+            (
+                "Average waiting time (minutes)",
+                rows(
+                    """SELECT AVG(ABS(TIME_TO_SEC(TIME(v.visit_entry)) - TIME_TO_SEC(a.appt)) / 60)
+         FROM fact_visit v
+         INNER JOIN (
+             SELECT patient_key, appointment_date_key, MIN(appointment_time) AS appt
+             FROM fact_appointment
+             WHERE appointment_date_key BETWEEN %s AND %s
+             GROUP BY patient_key, appointment_date_key
+             HAVING COUNT(DISTINCT appointment_time) = 1
+         ) a ON a.patient_key = v.patient_key AND a.appointment_date_key = v.visit_date_key
+         WHERE v.visit_date_key BETWEEN %s AND %s""",
+                    bounds * 2,
+                )[0][0],
+                "number",
+            )
         )
         panel(
             "Monthly patient visits",
