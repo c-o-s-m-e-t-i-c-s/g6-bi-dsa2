@@ -67,7 +67,12 @@ jobs:
           export PYTHONPATH="$runtime/vendor"
           python -m unittest discover -s deploy/site -p "test*.py"
           shopt -s nullglob
-          mysql_ci=(docker exec -i -e MYSQL_PWD=kc-ci-password "$MYSQL_CONTAINER" mysql --binary-mode --local-infile=0 --batch --raw --skip-column-names -ukc_ci "$DB_NAME")
+          migration_db=kcmigrationcheck
+          mysql_admin=(docker exec -i -e MYSQL_PWD=kc-ci-root "$MYSQL_CONTAINER" mysql --binary-mode --local-infile=0 -uroot)
+          printf '%s\n' "CREATE DATABASE ${migration_db} CHARACTER SET utf8mb4;" \
+            "GRANT SELECT, CREATE, ALTER, INDEX, REFERENCES ON ${migration_db}.* TO 'kc_ci'@'%';" | "${mysql_admin[@]}"
+          mysql_ci=(docker exec -i -e MYSQL_PWD=kc-ci-password "$MYSQL_CONTAINER" mysql --binary-mode --local-infile=0 --batch --raw --skip-column-names -ukc_ci "$migration_db")
+          "${mysql_ci[@]}" < deploy/site/migrations/0001_initial_schema.sql
           for file in deploy/migrations/*.sql; do
             [[ "$file" == *.verify.sql ]] && continue
             "${mysql_ci[@]}" < "$file"
