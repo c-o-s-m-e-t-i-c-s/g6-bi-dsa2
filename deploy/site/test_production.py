@@ -64,6 +64,9 @@ class ProductionTests(unittest.TestCase):
             connection.commit()
 
     def setUp(self):
+        from extensions import cache
+        with self.app.app_context():
+            cache.clear()
         self.client = self.app.test_client()
 
     def login(self, identifier='1', password=None):
@@ -165,11 +168,11 @@ class ProductionTests(unittest.TestCase):
             return response.get_data(as_text=True)
 
         self.assertIn('$1,400.00',page(''))
-        self.assertIn('50%',page(''))
+        self.assertIn('50.00%',page(''))
         self.assertIn('$55.00',page(''))
         self.assertIn('Fixture Vendor',page(''))
         self.assertIn('SKU-001',page('?view=inventory'))
-        self.assertIn('<td>23.0</td>',page('?view=inventory'))
+        self.assertIn('<td>23</td>',page('?view=inventory'))
         self.assertIn('No records match',page('?view=inventory&end=2020-01-01'))
         self.assertIn('Not Tolerated',page('?view=treatment'))
         self.assertIn('Antibiotic',page('?view=treatment'))
