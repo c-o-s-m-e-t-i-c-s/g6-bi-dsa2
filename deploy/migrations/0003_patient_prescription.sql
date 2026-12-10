@@ -1,6 +1,7 @@
 CREATE TABLE patient_prescription (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
   patient_id INT UNSIGNED NOT NULL,
+  medicine_id VARCHAR(20) NULL,
   medicine_name VARCHAR(255) NOT NULL,
   medicine_type VARCHAR(50) NOT NULL,
   dosage VARCHAR(100) NOT NULL,

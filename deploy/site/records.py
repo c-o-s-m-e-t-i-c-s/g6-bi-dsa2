@@ -21,7 +21,7 @@ ACTIONS = {
     "invoice": ("Bill or payment", ("amount", "paid", "issued")),
     "patient_prescription": (
         "Prescription",
-        ("medicine", "dosage", "frequency", "prescribed_on"),
+        ("medicine_id", "dosage", "frequency", "prescribed_date"),
     ),
 }
 BLOOD_TYPES = ("A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-", "Unknown")
@@ -32,7 +32,7 @@ CHOICES = {
     ("treatment", "status"): ("Completed", "Partially Completed", "On Hold", "Failed"),
     ("patient_allergy", "severity"): ("Mild", "Moderate", "Severe"),
 }
-DATES = {"appt_date", "visit_date", "issued", "prescribed_on"}
+DATES = {"appt_date", "visit_date", "issued", "prescribed_date"}
 
 
 def table_available(db, table):
@@ -43,6 +43,35 @@ def table_available(db, table):
         if exc.args[0] in (1146, 1142):
             return False
         raise
+
+def medicine_catalog_ready(db):
+    try:
+        db.execute("SELECT c.medicine_id,c.medicine_name,m.type_desc,m.strength_num,u.unit_code FROM medicine_catalog c JOIN dim_medicine m ON m.medicine_id=c.medicine_id LEFT JOIN dim_unit_of_measure u ON u.unit_key=m.strength_unit_key LIMIT 0")
+        db.execute("SELECT medicine_id FROM patient_prescription LIMIT 0")
+        return True
+    except pymysql.Error as exc:
+        if exc.args[0] in (1054, 1142, 1146):
+            return False
+        raise
+
+
+def search_medicines(db, query):
+    query = query.strip()
+    if not 3 <= len(query) <= 100:
+        return []
+    prefix = query.replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%'
+    rows = db.execute("""SELECT c.medicine_id,c.medicine_name,m.type_desc,m.strength_num,u.unit_code
+        FROM (SELECT medicine_id FROM medicine_catalog WHERE medicine_id LIKE %s ESCAPE '!' ORDER BY medicine_id LIMIT 20) ids
+        JOIN medicine_catalog c USING(medicine_id) JOIN dim_medicine m ON m.medicine_id=c.medicine_id
+        LEFT JOIN dim_unit_of_measure u ON u.unit_key=m.strength_unit_key
+        UNION DISTINCT
+        SELECT c.medicine_id,c.medicine_name,m.type_desc,m.strength_num,u.unit_code
+        FROM (SELECT medicine_id FROM medicine_catalog WHERE medicine_name LIKE %s ESCAPE '!' ORDER BY medicine_name,medicine_id LIMIT 20) names
+        JOIN medicine_catalog c USING(medicine_id) JOIN dim_medicine m ON m.medicine_id=c.medicine_id
+        LEFT JOIN dim_unit_of_measure u ON u.unit_key=m.strength_unit_key
+        ORDER BY medicine_name,medicine_id LIMIT 20""", (prefix,prefix))
+    return [dict(medicine_id=r[0],medicine_name=r[1],medicine_type=r[2],strength=str(r[3]) if r[3] is not None else '',unit=r[4] or '') for r in rows]
+
 
 def blood_type_available(db):
     try:
@@ -94,7 +123,9 @@ def writable(db, production):
         permitted = set(ACTIONS)
     else:
         return set()
-    return {k for k in ACTIONS if k in permitted and table_available(db, k)}
+    return {k for k in ACTIONS if k in permitted and table_available(db, k)
+            and (k != "patient_allergy" or table_available(db, "allergy"))
+            and (k != "patient_prescription" or medicine_catalog_ready(db))}
 
 
 def master(db, q, status, offset):
@@ -256,13 +287,21 @@ def detail(db, origin, pid, selected_section=None):
             (
                 "patient_prescription",
                 "Medicines prescribed",
-                ("Medicine", "Dosage", "Frequency", "Date"),
-                "SELECT medicine,dosage,frequency,prescribed_on FROM patient_prescription WHERE patient_id=%s ORDER BY prescribed_on DESC,id DESC",
+                ("Medicine ID", "Medicine", "Type", "Dosage", "Frequency", "Date"),
+                "SELECT medicine_id,medicine_name,medicine_type,dosage,frequency,prescribed_date FROM patient_prescription WHERE patient_id=%s ORDER BY prescribed_date DESC,id DESC",
             ),
         ]:
             if title != selected_section:
                 continue
-            if table_available(db, table):
+            if table_available(db, table) and (table != "patient_allergy" or table_available(db, "allergy")):
+                if table == "patient_prescription":
+                    try:
+                        db.execute("SELECT medicine_id FROM patient_prescription LIMIT 0")
+                    except pymysql.Error as exc:
+                        if exc.args[0] != 1054:
+                            raise
+                        cols = cols[1:]
+                        sql = sql.replace("SELECT medicine_id,", "SELECT ", 1)
                 section(title, cols, sql)
             else:
                 sections.append((title, cols, None))
@@ -285,6 +324,14 @@ def insert_action(db, pid, uid, action, form):
         raw = form.get(field, "").strip()
         if field in DATES:
             value = date.fromisoformat(raw)
+        elif field == "medicine_id":
+            if not raw or len(raw) > 20:
+                raise ValueError("Select a medicine from the catalog.")
+            match = db.execute("SELECT c.medicine_id,c.medicine_name,m.type_desc FROM medicine_catalog c JOIN dim_medicine m ON m.medicine_id=c.medicine_id WHERE c.medicine_id=%s", (raw,)).fetchone()
+            if not match or not match[1] or not match[1].strip() or not match[2] or not match[2].strip() or len(match[1]) > 255 or len(match[2]) > 50:
+                raise ValueError("Select a medicine with valid catalog details.")
+            value = match[0]
+            values["medicine_name"], values["medicine_type"] = match[1], match[2]
         elif field.endswith("_id"):
             if not raw.isascii() or not raw.isdigit() or not 0 < int(raw) < 2**32:
                 raise ValueError("Select a valid record.")
@@ -296,14 +343,21 @@ def insert_action(db, pid, uid, action, form):
                 )
             value = Decimal(raw)
         else:
-            if (not raw and field != "reaction") or len(raw) > 100:
+            limit = {"medicine_name": 255, "medicine_type": 50, "severity": 50}.get(field, 100)
+            optional = action == "patient_allergy" and field in ("severity", "reaction")
+            if (not raw and not optional) or len(raw) > limit:
                 raise ValueError(
-                    "Check the required fields and the 100-character limit."
+                    f"Check {field.replace(chr(95), chr(32))}: maximum {limit} characters."
                 )
-            if (action, field) in CHOICES and raw not in CHOICES[action, field]:
+            if (action, field) in CHOICES and raw not in CHOICES[action, field] and not (optional and not raw):
                 raise ValueError("Select a listed option.")
-            value = raw
+            value = raw or None
         values[field] = value
+    if action == "patient_allergy":
+        if not db.execute("SELECT id FROM allergy WHERE id=%s FOR SHARE", (values["allergy_id"],)).fetchone():
+            raise ValueError("Select an existing allergy.")
+        if db.execute("SELECT 1 FROM patient_allergy WHERE patient_id=%s AND allergy_id=%s", (pid, values["allergy_id"])).fetchone():
+            raise ValueError("This allergy is already recorded for the patient.")
     if action == "treatment":
         if not db.execute(
             "SELECT id FROM visit WHERE id=%s AND patient_id=%s FOR SHARE",

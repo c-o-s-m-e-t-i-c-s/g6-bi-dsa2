@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 from functools import wraps
 from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import UUID
-from flask import Flask, g, render_template, request, redirect, url_for, session, flash, abort
+from flask import Flask, g, render_template, request, redirect, url_for, session, flash, abort, jsonify
 
 app = Flask(__name__, root_path=str(Path(__file__).resolve().parent))
 init_cache(app)
@@ -299,6 +299,14 @@ def archive_patient(pid):
         db().rollback()
         flash("Unable to archive this patient. Check the database permissions.", "err")
     return redirect(url_for('patients'))
+
+
+@app.get('/api/medicines')
+@login_required()
+def medicine_search():
+    if not records.medicine_catalog_ready(db()):
+        return jsonify(error="Medicine catalog unavailable"), 503, {"Cache-Control":"private, no-store"}
+    return jsonify(records.search_medicines(db(), request.args.get('q', ''))), 200, {"Cache-Control":"private, no-store"}
 
 
 @app.post('/patients/<int:pid>/actions/<action>')
