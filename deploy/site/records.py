@@ -131,7 +131,17 @@ def master(db, q, status, offset):
     return rows, history_available
 
 
-def detail(db, origin, pid):
+SECTION_TITLES = {
+    "history": ("Insurance", "Allergies", "Diagnoses", "Treatments", "Medicines prescribed", "Appointments"),
+    "live": ("Visits and diagnoses", "Appointments", "Treatments", "Bills and payments", "Allergies", "Medicines prescribed"),
+}
+
+
+def detail(db, origin, pid, selected_section=None):
+    if origin not in SECTION_TITLES:
+        raise ValueError("Invalid patient origin")
+    if selected_section is not None and selected_section not in SECTION_TITLES[origin]:
+        raise ValueError("Invalid patient section")
     historical = origin == "history"
 
     def query(sql):
@@ -149,29 +159,31 @@ def detail(db, origin, pid):
     sections = []
 
     def section(title, cols, sql):
-        sections.append((title, cols, query(sql + " LIMIT 100")))
+        if title == selected_section:
+            sections.append((title, cols, query(sql + " LIMIT 100")))
 
     if historical:
         cutoff = """(SELECT MAX(appointment_date_key) FROM fact_appointment JOIN dim_appointment_status USING(appointment_status_key)
           WHERE appointment_status_desc<>'In Future')"""
-        next_days = scalar(
-            """SELECT DATEDIFF(MIN(STR_TO_DATE(appointment_date_key,'%%Y%%m%%d')),STR_TO_DATE("""
-            + cutoff
-            + """,'%%Y%%m%%d'))
-        FROM fact_appointment JOIN dim_appointment_status USING(appointment_status_key) WHERE patient_key=%s AND appointment_status_desc='In Future' AND appointment_date_key>"""
-            + cutoff
-        )
-        balance = db.execute(
-            """SELECT GREATEST(0,COALESCE((SELECT SUM(bill_amt) FROM fact_billing WHERE patient_key=%s),0)
-         -COALESCE((SELECT SUM(payment_amount) FROM fact_payment JOIN dim_payment_status USING(payment_status_key)
-         WHERE patient_key=%s AND payment_status_desc='Paid'),0))""",
-            (pid, pid),
-        ).fetchone()[0]
-        demographics = query(
-            """SELECT TIMESTAMPDIFF(YEAR,date_of_birth,STR_TO_DATE("""
-            + cutoff
-            + """,'%%Y%%m%%d')),blood_type FROM dim_patient WHERE patient_key=%s"""
-        )[0]
+        if selected_section is None:
+            next_days = scalar(
+                """SELECT DATEDIFF(MIN(STR_TO_DATE(appointment_date_key,'%%Y%%m%%d')),STR_TO_DATE("""
+                + cutoff
+                + """,'%%Y%%m%%d'))
+            FROM fact_appointment JOIN dim_appointment_status USING(appointment_status_key) WHERE patient_key=%s AND appointment_status_desc='In Future' AND appointment_date_key>"""
+                + cutoff
+            )
+            balance = db.execute(
+                """SELECT GREATEST(0,COALESCE((SELECT SUM(bill_amt) FROM fact_billing WHERE patient_key=%s),0)
+             -COALESCE((SELECT SUM(payment_amount) FROM fact_payment JOIN dim_payment_status USING(payment_status_key)
+             WHERE patient_key=%s AND payment_status_desc='Paid'),0))""",
+                (pid, pid),
+            ).fetchone()[0]
+            demographics = query(
+                """SELECT TIMESTAMPDIFF(YEAR,date_of_birth,STR_TO_DATE("""
+                + cutoff
+                + """,'%%Y%%m%%d')),blood_type FROM dim_patient WHERE patient_key=%s"""
+            )[0]
         section(
             "Insurance",
             ("Company", "Type", "Policy ends"),
@@ -203,16 +215,17 @@ def detail(db, origin, pid):
             "SELECT appointment_status_desc,appointment_date_key,appointment_time FROM fact_appointment LEFT JOIN dim_appointment_status USING(appointment_status_key) WHERE patient_key=%s ORDER BY appointment_date_key DESC,appointment_key DESC",
         )
     else:
-        blood_expr = "NULLIF(blood_type,'Unknown')" if blood_type_available(db) else "NULL"
-        demographics = query(
-            f"SELECT TIMESTAMPDIFF(YEAR,birthdate,CURRENT_DATE),{blood_expr} FROM patient WHERE id=%s"
-        )[0]
-        balance = scalar(
-            "SELECT GREATEST(0,COALESCE(SUM(amount-paid),0)) FROM invoice WHERE patient_id=%s"
-        )
-        next_days = scalar(
-            "SELECT DATEDIFF(MIN(appt_date),CURRENT_DATE) FROM appointment WHERE patient_id=%s AND status='Scheduled' AND appt_date>CURRENT_DATE"
-        )
+        if selected_section is None:
+            blood_expr = "NULLIF(blood_type,'Unknown')" if blood_type_available(db) else "NULL"
+            demographics = query(
+                f"SELECT TIMESTAMPDIFF(YEAR,birthdate,CURRENT_DATE),{blood_expr} FROM patient WHERE id=%s"
+            )[0]
+            balance = scalar(
+                "SELECT GREATEST(0,COALESCE(SUM(amount-paid),0)) FROM invoice WHERE patient_id=%s"
+            )
+            next_days = scalar(
+                "SELECT DATEDIFF(MIN(appt_date),CURRENT_DATE) FROM appointment WHERE patient_id=%s AND status='Scheduled' AND appt_date>CURRENT_DATE"
+            )
         section(
             "Visits and diagnoses",
             ("Visit", "Date", "Department", "Diagnosis"),
@@ -247,10 +260,14 @@ def detail(db, origin, pid):
                 "SELECT medicine,dosage,frequency,prescribed_on FROM patient_prescription WHERE patient_id=%s ORDER BY prescribed_on DESC,id DESC",
             ),
         ]:
+            if title != selected_section:
+                continue
             if table_available(db, table):
                 section(title, cols, sql)
             else:
                 sections.append((title, cols, None))
+    if selected_section is not None:
+        return sections[0]
     return dict(
         p=patient,
         sections=sections,

@@ -254,7 +254,21 @@ def patients():
         choices['patient_allergy','allergy_id'] = [(r[0],r[1]) for r in db().execute('SELECT id,name FROM allergy ORDER BY name')]
     return render_template("patients.html", rows=rows[:25], more=len(rows)>25, q=q,status=status,n=page_no,page='patients',
             can_archive=bool(data and origin=="live" and not data["p"]["archived"] and session["role"]=="Admin" and records.archive_allowed(db(),PRODUCTION)),
-            history_available=history_available,record=data,origin=origin,pid=pid,enabled=enabled,actions=records.ACTIONS,choices=choices,dates=records.DATES), {"Cache-Control":"private, no-store"}
+            section_titles=records.SECTION_TITLES.get(origin, ()),history_available=history_available,record=data,origin=origin,pid=pid,enabled=enabled,actions=records.ACTIONS,choices=choices,dates=records.DATES), {"Cache-Control":"private, no-store"}
+
+@app.get('/patients/<origin>/<int:pid>/section/<int:section_id>')
+@login_required()
+def patient_section(origin, pid, section_id):
+    titles = records.SECTION_TITLES.get(origin, ())
+    if not 0 < pid < 2**32 or not 0 <= section_id < len(titles):
+        abort(404)
+    if origin == 'history' and not records.table_available(db(), 'dim_patient'):
+        abort(503)
+    result = records.detail(db(), origin, pid, titles[section_id])
+    if result is None:
+        abort(404)
+    title, columns, values = result
+    return render_template('_patient_section.html', title=title, columns=columns, values=values), {'Cache-Control': 'private, no-store'}
 
 @app.get('/patients/<int:pid>')
 @login_required()

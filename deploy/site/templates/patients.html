@@ -10,8 +10,10 @@
 {% if record %}<article><h2>{{record.p.full_name}}</h2><p>{{record.p.code}} · {{'Historical record' if origin=='history' else 'Operational record'}} · {{record.p.sex or 'Sex unknown'}} · Born {{record.p.birthdate|display_date}}</p>
 <p>Age {{record.age if record.age is not none else '—'}} · Blood type {{record.blood or '—'}}{% if origin=='live' %} · Insurance {{record.p.insurance or '—'}} · Contact {{record.p.contact}}{% endif %}</p>
 <div class="metric-grid"><div>Days till next visit<strong>{{record.next_days~' days' if record.next_days else 'No upcoming visit'}}</strong></div><div>Patient bills payable<strong>{{record.balance|money}}</strong></div></div>
-<div class="panel-grid">{% for title,columns,values in record.sections %}<section><h3>{{title}}</h3>
-{% if values is none %}<p>Data unavailable.</p>{% elif values %}<div class="scroll"><table><tr>{% for col in columns %}<th>{{col}}</th>{% endfor %}</tr>{% for row in values %}<tr>{% for x in row %}<td>{{x|report_cell(columns[loop.index0])}}</td>{% endfor %}</tr>{% endfor %}</table></div>{% else %}<p>No entries recorded.</p>{% endif %}</section>{% endfor %}</div>
+<div class="panel-grid">{% for title in section_titles %}
+<details data-patient-section="{{url_for('patient_section',origin=origin,pid=pid,section_id=loop.index0)}}">
+<summary>{{title}}</summary><div data-section-content aria-live="polite"><a href="{{url_for('patient_section',origin=origin,pid=pid,section_id=loop.index0)}}">Open records</a></div>
+</details>{% endfor %}</div>
 {% if can_archive %}<details><summary>Archive patient</summary>
 <form method="post" action="{{url_for('archive_patient',pid=pid)}}">
 <input type="hidden" name="csrf" value="{{csrf}}">

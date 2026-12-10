@@ -1,0 +1,2 @@
+{% if values is none %}<p>Data unavailable.</p>{% elif values %}<div class="scroll"><table><tr>{% for col in columns %}<th>{{col}}</th>{% endfor %}</tr>{% for row in values %}<tr>{% for x in row %}<td>{{x|report_cell(columns[loop.index0])}}</td>{% endfor %}</tr>{% endfor %}</table></div>{% else %}<p>No entries recorded.</p>{% endif %}
+<p><small>Showing up to 100 records.</small></p>
