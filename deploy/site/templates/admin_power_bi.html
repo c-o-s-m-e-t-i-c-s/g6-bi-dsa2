@@ -8,7 +8,9 @@
       <a class="btn" href="{{ report_url }}" target="_blank" rel="noopener noreferrer">Open in Power BI</a>
     </div>
   </header>
+  {% if embedded %}
   <iframe title="KC Hospital Admin Dashboard" src="{{ report_url }}"
           referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+  {% endif %}
 </main>
 {% endblock %}

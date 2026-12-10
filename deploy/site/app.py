@@ -30,24 +30,31 @@ if PRODUCTION:
     app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1)
 
 
-def power_bi_embed_url(value):
-    """Allow only authenticated Power BI reports from the official service."""
+def power_bi_report_url(value):
+    """Allow private reports and authenticated embeds on the Power BI service."""
     try:
         url = urlsplit(value)
-        if url.scheme != 'https' or url.netloc != 'app.powerbi.com' or url.path != '/reportEmbed':
+        if url.scheme != 'https' or url.netloc != 'app.powerbi.com':
             return None
-        params = parse_qs(url.query, strict_parsing=True, max_num_fields=12)
-        report_id, = params['reportId']
-        query = {'reportId': str(UUID(report_id)), 'autoAuth': 'true'}
-        if 'ctid' in params:
-            tenant_id, = params['ctid']
-            query['ctid'] = str(UUID(tenant_id))
+        if url.path == '/reportEmbed':
+            params = parse_qs(url.query, strict_parsing=True, max_num_fields=12)
+            report_id, = params['reportId']
+            query = {'reportId': str(UUID(report_id)), 'autoAuth': 'true'}
+            if 'ctid' in params:
+                tenant_id, = params['ctid']
+                query['ctid'] = str(UUID(tenant_id))
+            return 'https://app.powerbi.com/reportEmbed?' + urlencode(query)
+        match = re.fullmatch(r'/groups/(me|[0-9a-fA-F-]{36})/reports/([0-9a-fA-F-]{36})/?', url.path)
+        if match:
+            workspace, report_id = match.groups()
+            workspace = workspace if workspace == 'me' else str(UUID(workspace))
+            return f'https://app.powerbi.com/groups/{workspace}/reports/{UUID(report_id)}'
     except (KeyError, ValueError):
         return None
-    return 'https://app.powerbi.com/reportEmbed?' + urlencode(query)
+    return None
 
 
-POWER_BI_ADMIN_EMBED_URL = power_bi_embed_url(os.getenv('KC_POWER_BI_ADMIN_EMBED_URL', ''))
+POWER_BI_ADMIN_REPORT_URL = power_bi_report_url(os.getenv('KC_POWER_BI_ADMIN_REPORT_URL', ''))
 
 
 def db():
@@ -101,7 +108,7 @@ def csrf():
     if request.method == "POST" and request.form.get("csrf") != session["csrf"]: abort(400)
 @app.context_processor
 def ctx(): return dict(csrf=session.get("csrf"), user=session.get("name"), role=session.get("role"), production=PRODUCTION,
-                            has_admin_report=bool(POWER_BI_ADMIN_EMBED_URL))
+                            has_admin_report=bool(POWER_BI_ADMIN_REPORT_URL))
 @app.errorhandler(403)
 def e403(e): return render_template("msg.html", title="Admin access only", text="Your role does not have access to this page."), 403
 @app.errorhandler(404)
@@ -167,10 +174,11 @@ def dashboard():
 @app.get('/dashboard/power-bi')
 @login_required(admin=True)
 def admin_power_bi():
-    if not POWER_BI_ADMIN_EMBED_URL:
+    if not POWER_BI_ADMIN_REPORT_URL:
         abort(404)
     return render_template(
-        'admin_power_bi.html', report_url=POWER_BI_ADMIN_EMBED_URL,
+        'admin_power_bi.html', report_url=POWER_BI_ADMIN_REPORT_URL,
+        embedded=urlsplit(POWER_BI_ADMIN_REPORT_URL).path == '/reportEmbed',
         title='Admin Dashboard | Kacchan Care Hospital', page='dash',
     ), {'Cache-Control': 'private, no-store'}
 

@@ -102,13 +102,22 @@ class ProductionTests(unittest.TestCase):
         self.login('1', self.passwords['1'])
         self.assertEqual(self.client.get('/dashboard/power-bi', base_url='https://localhost').status_code, 404)
         embed = 'https://app.powerbi.com/reportEmbed?reportId=12345678-1234-1234-1234-123456789abc&autoAuth=true'
-        with patch.object(self.module, 'POWER_BI_ADMIN_EMBED_URL', embed):
+        with patch.object(self.module, 'POWER_BI_ADMIN_REPORT_URL', embed):
             response = self.client.get('/dashboard/power-bi', base_url='https://localhost')
             self.assertEqual(response.status_code, 200)
             self.assertIn(escape(embed).encode(), response.data)
             self.assertEqual(response.headers['Cache-Control'], 'private, no-store')
             self.assertIn(b'Admin Power BI Report',
                           self.client.get('/dashboard', base_url='https://localhost').data)
+
+    def test_private_power_bi_link_without_embedded_report(self):
+        self.login('1', self.passwords['1'])
+        link = 'https://app.powerbi.com/groups/me/reports/12345678-1234-1234-1234-123456789abc'
+        with patch.object(self.module, 'POWER_BI_ADMIN_REPORT_URL', link):
+            response = self.client.get('/dashboard/power-bi', base_url='https://localhost')
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(link.encode(), response.data)
+            self.assertNotIn(b'<iframe', response.data)
 
     def test_legacy_identity_session_cannot_bypass_password(self):
         with self.client.session_transaction() as state:

@@ -6,10 +6,11 @@ The [Deploy web app](https://github.com/c-o-s-m-e-t-i-c-s/g6-bi-dsa2/actions/wor
 
 ## Admin Power BI report
 
-Set `KC_POWER_BI_ADMIN_EMBED_URL` in the private service environment on EC2
-to the report's Power BI **Website or portal** secure link. The app adds it
-under the existing staff dashboard for administrators. Viewers also need
-Power BI access to the report. An unset link keeps the report tab hidden.
+Set `KC_POWER_BI_ADMIN_REPORT_URL` in the private service environment on EC2.
+Use the report's private Power BI URL to link to the report, or its **Website
+or portal** secure embed link when that option is available. The app lists the
+report in the staff dashboard for administrators. Viewers also need Power BI
+access to the report. An unset link keeps the report tab hidden.
 
 ## MySQL migrations
 
