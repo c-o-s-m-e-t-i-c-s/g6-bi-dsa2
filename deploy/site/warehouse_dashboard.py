@@ -56,6 +56,9 @@ def dashboard_data(connection, filters, view):
         data['visits'] = sum(count for _, count in data['trend'])
         data['comp'], data['treat'] = treatments(connection, department_condition, department_args)
         data['has_data'] = bool(data['visits'])
+        total = sum(sum(c) for _, c in data['treat'])
+        data['treatments'] = total
+        data['failed'] = round(100 * sum(c[TREATMENT_STATUSES.index('Failed')] for _, c in data['treat']) / total, 1) if total else None
 
     if view in ('overview', 'operations'):
         stats = connection.execute(
@@ -75,6 +78,12 @@ def dashboard_data(connection, filters, view):
         data['dx'] = [(label, int(count)) for label, count in groups('diagnosis')]
         age_counts = {label: int(count) for label, count in groups('age')}
         data['ages'] = [(label, age_counts.get(label, 0)) for label in AGE_GROUPS]
+        data['distinct'] = {}
+        for metric in ('gender_patients', 'age_patients'):
+            data['distinct'][metric] = connection.execute(
+                f'SELECT period %% 100 AS month, label, quantity FROM {TABLE} WHERE metric = %s AND '
+                + period_condition + ' AND department_id = %s ORDER BY period, label',
+                [metric, *period_args, -999999 if department == 'All' else int(department)]).fetchall()
         data['byDept'] = [(label, int(count)) for label, count in groups('visits')]
 
         appointments = connection.execute(

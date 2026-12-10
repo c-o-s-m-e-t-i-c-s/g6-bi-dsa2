@@ -78,6 +78,38 @@ LOADS = {
         ) AS ages
         GROUP BY period, department_id, age_band
     """,
+    'gender_patients': f"""
+        INSERT INTO {STAGE} (metric, period, department_id, label, quantity)
+        SELECT 'gender_patients', period, dept, x AS band, COUNT(DISTINCT patient_key)
+        FROM (SELECT {VISIT_MONTH} AS period, {DEPARTMENT_ID} AS dept, v.patient_key, p.gender_desc AS x
+              FROM fact_visit v JOIN dim_patient p ON p.patient_key = v.patient_key {VISIT_DEPARTMENT}
+              WHERE {VALID_VISITS} AND p.gender_desc IN ('Female', 'Male')) AS s
+        GROUP BY period, dept, band
+    """,
+    'gender_patients_all': f"""
+        INSERT INTO {STAGE} (metric, period, department_id, label, quantity)
+        SELECT 'gender_patients', period, dept, x AS band, COUNT(DISTINCT patient_key)
+        FROM (SELECT {VISIT_MONTH} AS period, -999999 AS dept, v.patient_key, p.gender_desc AS x
+              FROM fact_visit v JOIN dim_patient p ON p.patient_key = v.patient_key {VISIT_DEPARTMENT}
+              WHERE {VALID_VISITS} AND p.gender_desc IN ('Female', 'Male')) AS s
+        GROUP BY period, dept, band
+    """,
+    'age_patients': f"""
+        INSERT INTO {STAGE} (metric, period, department_id, label, quantity)
+        SELECT 'age_patients', period, dept, CASE WHEN x < 13 THEN 'Child 0-12' WHEN x < 18 THEN 'Teen 13-17' WHEN x < 40 THEN 'Adult 18-39' WHEN x < 60 THEN 'Age 40-59' ELSE 'Senior 60+' END AS band, COUNT(DISTINCT patient_key)
+        FROM (SELECT {VISIT_MONTH} AS period, {DEPARTMENT_ID} AS dept, v.patient_key, TIMESTAMPDIFF(YEAR, p.date_of_birth, v.visit_entry) AS x
+              FROM fact_visit v JOIN dim_patient p ON p.patient_key = v.patient_key {VISIT_DEPARTMENT}
+              WHERE {VALID_VISITS} AND p.date_of_birth <= DATE(v.visit_entry)) AS s
+        GROUP BY period, dept, band
+    """,
+    'age_patients_all': f"""
+        INSERT INTO {STAGE} (metric, period, department_id, label, quantity)
+        SELECT 'age_patients', period, dept, CASE WHEN x < 13 THEN 'Child 0-12' WHEN x < 18 THEN 'Teen 13-17' WHEN x < 40 THEN 'Adult 18-39' WHEN x < 60 THEN 'Age 40-59' ELSE 'Senior 60+' END AS band, COUNT(DISTINCT patient_key)
+        FROM (SELECT {VISIT_MONTH} AS period, -999999 AS dept, v.patient_key, TIMESTAMPDIFF(YEAR, p.date_of_birth, v.visit_entry) AS x
+              FROM fact_visit v JOIN dim_patient p ON p.patient_key = v.patient_key {VISIT_DEPARTMENT}
+              WHERE {VALID_VISITS} AND p.date_of_birth <= DATE(v.visit_entry)) AS s
+        GROUP BY period, dept, band
+    """,
     'diagnosis': f"""
         INSERT INTO {STAGE} (metric, period, department_id, label, quantity)
         SELECT 'diagnosis', {VISIT_GROUP}, dx.diagnosis_desc, COUNT(*)

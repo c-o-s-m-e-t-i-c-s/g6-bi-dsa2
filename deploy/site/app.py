@@ -123,49 +123,116 @@ def one(sql, *a): return db().execute(sql, a).fetchone()[0] or 0
 def money(v): return f"${v:,.2f}"
 app.jinja_env.filters["money"] = money
 
-def kpis():
-    return dict(visits=one("SELECT COUNT(*) FROM visit"), wait=round(one("SELECT AVG(wait_min) FROM visit")),
-      noshow=round(100*one("SELECT AVG(status IN('Cancelled','No-show')) FROM appointment"),1),
-      ar=one("SELECT SUM(amount-paid) FROM invoice"), ap=one("SELECT SUM(amount-paid) FROM vendor_bill"))
-
 @app.route("/")
 def home():
-    k = kpis()
-    dx = [(r[0], r[1]) for r in db().execute("SELECT diagnosis,COUNT(*) c FROM visit GROUP BY 1 ORDER BY c DESC")]
-    fin = [(r[0], round(r[1])) for r in db().execute("SELECT substr(issued,6,2),SUM(amount) FROM invoice GROUP BY 1 ORDER BY 1")]
-    ap = [(r[0], r[1]) for r in db().execute("SELECT status,COUNT(*) FROM appointment GROUP BY 1 ORDER BY 2 DESC")]
-    inv = [(r[0][:7], r[1]) for r in db().execute("SELECT name,stock FROM supply ORDER BY stock DESC")]
-    return render_template("home.html", k=k, tabs=[("Overview", dx), ("Finance", fin), ("Appointments", ap), ("Inventory", inv)], page="home")
+    return render_template("home.html", page="home")
 
 def parse_patient(f):
-    errs = {}; name = " ".join(f.get("full_name", "").split())
-    if not 3 <= len(name) <= 255 or not re.fullmatch(r"[A-Za-zÀ-ÿ.\-' ]+", name): errs["full_name"] = "Enter a valid full name (3–255 characters)."
+    errs = {}; parts = {k: " ".join(f.get(k, "").split()) for k in ("first_name", "middle_name", "last_name")}
+    for key, value in parts.items():
+        if (not value and key != "middle_name") or len(value) > 80 or (value and not re.fullmatch(r"[A-Za-zÀ-ÿ.\-' ]+", value)):
+            errs[key] = "Enter a valid name (up to 80 letters)."
     try:
         bd = datetime.strptime(f.get("birthdate", "").strip(), "%m/%d/%Y").date()
         if bd > date.today() or bd.year < 1900: raise ValueError
-    except ValueError: bd = None; errs["birthdate"] = "Use MM/DD/YYYY (a past date)."
+    except ValueError: bd = None; errs["birthdate"] = "Use MM/DD/YYYY (not a future date)."
     ct = re.sub(r"[\s\-]", "", f.get("contact", ""))
     if not re.fullmatch(r"09\d{9}", ct): errs["contact"] = "Use format 09XX XXX XXXX."
-    return errs, name, bd, ct
+    if f.get("sex", "") not in ("Female", "Male"): errs["sex"] = "Select a sex."
+    if len(f.get("insurance", "").strip()) > 80: errs["insurance"] = "Use 80 characters or fewer."
+    return errs, " ".join(v for v in parts.values() if v), bd, ct
+
+SEVERITIES = ("Mild", "Moderate", "Severe")
+
+def allergies_ready():
+    """False until the approved 0002 migration and SELECT grants exist."""
+    try:
+        db().execute("SELECT id,name FROM allergy WHERE 1=0")
+        db().execute("SELECT patient_id,allergy_id,severity,reaction FROM patient_allergy WHERE 1=0")
+        return True
+    except (pymysql.err.ProgrammingError, pymysql.err.OperationalError) as error:
+        if error.args[0] in (1146, 1142): return False
+        raise
+
+def parse_allergies(f, errs):
+    found, seen = [], set()
+    for i in range(1, 4):
+        name, severity, reaction = (" ".join(f.get(f"allergy_{k}_{i}", "").split()) for k in ("name", "severity", "reaction"))
+        if not (name or severity or reaction): continue
+        if not name or len(name) > 100 or severity not in SEVERITIES or len(reaction) > 100 or name.casefold() in seen:
+            errs["allergies"] = "Each allergy needs a unique name and a severity (100 characters maximum)."
+        seen.add(name.casefold()); found.append((name, severity, reaction or None))
+    return found
 
 @app.route("/add-patient", methods=["GET", "POST"])
 @login_required()
 def add_patient():
     form = request.form if request.method == "POST" else {}; errs = {}
+    ready = allergies_ready()
     if request.method == "POST":
         errs, name, bd, ct = parse_patient(form)
+        allergies = parse_allergies(form, errs)
+        if allergies and not ready:
+            errs["allergies"] = "Allergy storage is unavailable. Nothing was saved."
+            flash(errs["allergies"], "err")
         if not errs:
             try:
-                cur = db().execute("INSERT INTO patient(full_name,birthdate,contact,insurance,created_by) VALUES(%s,%s,%s,%s,%s)",
-                    (name, bd.isoformat(), ct, form.get("insurance", "").strip()[:80] or "None", session["uid"]))
-                db().execute("UPDATE patient SET code=%s WHERE id=%s", (f"PT-{cur.lastrowid:06d}", cur.lastrowid)); db().commit()
-                audit("patient_created", f"PT-{cur.lastrowid:06d}")
-                flash(f"Record saved. Patient ID: PT-{cur.lastrowid:06d}", "ok"); return redirect(request.form.get("back") or url_for("add_patient"))
-            except pymysql.IntegrityError:
+                cur = db().execute("INSERT INTO patient(full_name,birthdate,sex,contact,insurance,created_by) VALUES(%s,%s,%s,%s,%s,%s)",
+                    (name, bd.isoformat(), form["sex"], ct, form.get("insurance", "").strip() or "None", session["uid"]))
+                pid = cur.lastrowid; code = f"PT-{pid:06d}"
+                db().execute("UPDATE patient SET code=%s WHERE id=%s", (code, pid))
+                used = set()
+                for allergen, severity, reaction in allergies:
+                    db().execute("INSERT IGNORE INTO allergy(name) VALUES(%s)", (allergen,))
+                    aid = db().execute("SELECT id FROM allergy WHERE name=%s FOR SHARE", (allergen,)).fetchone()[0]
+                    if aid in used:  # names equal under the database collation
+                        raise pymysql.DataError("duplicate allergy")
+                    used.add(aid)
+                    db().execute("INSERT INTO patient_allergy(patient_id,allergy_id,severity,reaction) VALUES(%s,%s,%s,%s)", (pid, aid, severity, reaction))
+                audit("patient_created", code)  # commits patient and audit row together
+                flash(f"Record saved. Patient ID: {code}", "ok"); return redirect(url_for("patient_detail", pid=pid))
+            except pymysql.IntegrityError as error:
                 db().rollback()
-                errs["full_name"] = "A patient with this name and birthdate already exists."
-        flash("Please fix the highlighted fields.", "err")
-    return render_template("add_patient.html", form=form, errs=errs, page="add")
+                flash("A patient with this name and birthdate already exists." if error.args[0] == 1062 else "The record could not be saved.", "err")
+            except pymysql.DataError as error:
+                db().rollback()
+                flash("Two allergy entries are the same. Nothing was saved." if error.args[0] == "duplicate allergy" else "The record has an invalid value and was not saved.", "err")
+            except pymysql.Error:
+                db().rollback(); app.logger.exception("Patient save failed")
+                flash("The record was not saved because of a database error. Try again.", "err")
+        else:
+            flash("Please fix the highlighted fields.", "err")
+    return render_template("add_patient.html", form=form, errs=errs, allergy_ready=ready, severities=SEVERITIES, page="add")
+
+@app.get("/patients")
+@login_required()
+def patients():
+    q = " ".join(request.args.get("q", "").split())[:100]
+    status = request.args.get("status", "active")
+    if status not in ("active", "archived", "all"): status = "active"
+    raw = request.args.get("page", "1")
+    page_no = max(1, int(raw)) if raw.isascii() and raw.isdigit() and len(raw) <= 6 else 1
+    where, args = ["1=1"], []
+    if status != "all": where.append("archived=%s"); args.append(status == "archived")
+    if q:
+        like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        where.append("(full_name LIKE %s OR code LIKE %s OR contact LIKE %s)"); args += [like] * 3
+    rows = db().execute("SELECT id,code,full_name,birthdate,sex,archived FROM patient WHERE " + " AND ".join(where)
+                        + " ORDER BY id DESC LIMIT 26 OFFSET %s", (*args, (page_no - 1) * 25)).fetchall()
+    return render_template("patients.html", rows=rows[:25], more=len(rows) > 25, q=q, status=status,
+                           n=page_no, page="patients"), {"Cache-Control": "private, no-store"}
+
+@app.get("/patients/<int:pid>")
+@login_required()
+def patient_detail(pid):
+    p = db().execute("SELECT * FROM patient WHERE id=%s", (pid,)).fetchone()
+    if not p: abort(404)
+    visits = db().execute("SELECT v.visit_date,d.name,v.diagnosis FROM visit v JOIN department d ON d.id=v.department_id "
+                          "WHERE v.patient_id=%s ORDER BY v.visit_date DESC LIMIT 100", (pid,)).fetchall()
+    appts = db().execute("SELECT appt_date,type,status FROM appointment WHERE patient_id=%s ORDER BY appt_date DESC LIMIT 100", (pid,)).fetchall()
+    allergies = db().execute("SELECT a.name,pa.severity,pa.reaction FROM patient_allergy pa JOIN allergy a ON a.id=pa.allergy_id "
+                             "WHERE pa.patient_id=%s ORDER BY a.name", (pid,)).fetchall() if allergies_ready() else None
+    return render_template("patient.html", allergies=allergies, p=p, visits=visits, appts=appts, page="patients"), {"Cache-Control": "private, no-store"}
 
 @app.route("/dashboard")
 @login_required()
@@ -223,7 +290,7 @@ def login():
                 session['auth_version'] = hashlib.sha256(password_hash.encode()).hexdigest()
                 session.permanent = True
             audit("login")
-            nxt = request.args.get("next", ""); return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("dashboard"))
+            nxt = request.args.get("next", ""); return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") and "\\" not in nxt else url_for("dashboard"))
         flash("Those details do not match an active staff account.", "err")
     return render_template("login.html", form=f, page="login")
 

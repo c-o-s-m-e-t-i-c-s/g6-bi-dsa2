@@ -101,3 +101,5 @@ html,body{overflow-x:hidden}
   border-radius: 12px;
   background: #fff;
 }
+
+.fg select{display:block;width:100%;margin-top:4px;padding:10px;border:1px solid var(--line);border-radius:6px;background:var(--ice);font:inherit}.scroll{overflow-x:auto;margin-bottom:12px}

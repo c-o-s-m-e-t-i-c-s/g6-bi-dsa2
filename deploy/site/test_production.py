@@ -188,13 +188,51 @@ class ProductionTests(unittest.TestCase):
         with self.client.session_transaction() as state:
             csrf = state['csrf']
         response = self.client.post('/add-patient', base_url='https://localhost', data={
-            'csrf': csrf, 'full_name': 'Synthetic Integration Patient',
+            'csrf': csrf, 'first_name': 'Synthetic', 'middle_name': 'Integration', 'last_name': 'Patient', 'sex': 'Female',
             'birthdate': '01/02/1990', 'contact': '09123456789', 'insurance': 'None'})
         self.assertEqual(response.status_code, 302)
         with closing(Database('BOOTSTRAP_DB_')) as connection:
             row = connection.execute('SELECT code FROM patient WHERE full_name=%s', ('Synthetic Integration Patient',)).fetchone()
             self.assertIsNotNone(row)
             self.assertTrue(row[0].startswith('PT-'))
+        found = self.client.get('/patients?q=Synthetic+Integration', base_url='https://localhost')
+        self.assertIn(b'Synthetic Integration Patient', found.data)
+        self.assertIn(b'Synthetic Integration Patient', self.client.get(response.location, base_url='https://localhost').data)
+        self.assertIn(b'No patients match', self.client.get('/patients?q=%25%25', base_url='https://localhost').data)
+
+    def test_allergies_before_and_after_draft_migration(self):
+        self.login('2', self.passwords['2'])
+        def post(last, **extra):
+            with self.client.session_transaction() as state:
+                csrf = state['csrf']
+            return self.client.post('/add-patient', base_url='https://localhost', data={
+                'csrf': csrf, 'first_name': 'Allergy', 'last_name': last, 'sex': 'Male',
+                'birthdate': '01/02/1991', 'contact': '09123456789', **extra})
+        one = {'allergy_name_1': 'Penicillin', 'allergy_severity_1': 'Severe'}
+        self.assertIn(b'Nothing was saved', post('Early', **one).data)
+        sql = Path(__file__).with_name('migrations') / 'drafts' / '0002_patient_allergy.sql'
+        with closing(Database('BOOTSTRAP_DB_')) as db:
+            for statement in sql.read_text().split(';'):
+                if 'CREATE TABLE' in statement:
+                    db.execute(statement)
+        try:
+            response = post('Saved', **one)
+            self.assertEqual(response.status_code, 302)
+            self.assertIn(b'Penicillin: Severe', self.client.get(response.location, base_url='https://localhost').data)
+            self.assertEqual(post('Twice', **one, allergy_name_2='penicillin', allergy_severity_2='Mild').status_code, 200)
+            self.assertEqual(post('Accent', **one, allergy_name_2='Pénicillin', allergy_severity_2='Mild').status_code, 200)
+            self.assertEqual(post('Bad', allergy_name_1='Latex', allergy_severity_1='Huge').status_code, 200)
+            with closing(Database('BOOTSTRAP_DB_')) as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM patient WHERE full_name IN "
+                    "('Allergy Early','Allergy Twice','Allergy Accent','Allergy Bad')").fetchone()[0], 0)
+        finally:
+            with closing(Database('BOOTSTRAP_DB_')) as db:
+                db.execute('DROP TABLE patient_allergy')
+                db.execute('DROP TABLE allergy')
+
+    def test_guests_cannot_read_patients(self):
+        for path in ('/patients', '/patients/1'):
+            self.assertEqual(self.client.get(path).status_code, 302)
 
 
 if __name__ == '__main__':
