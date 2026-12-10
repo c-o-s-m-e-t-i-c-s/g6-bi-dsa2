@@ -24,7 +24,22 @@ ACTIONS = {
         ("medicine", "dosage", "frequency", "prescribed_on"),
     ),
 }
+BLOOD_TYPES = ("A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-", "Unknown")
+
 CHOICES = {
+    ("visit", "diagnosis"): (
+        "Hypertension",
+        "Type 2 Diabetes",
+        "Upper Respiratory Infection",
+        "Acute Bronchitis",
+        "Gastritis",
+        "Migraine",
+        "Asthma",
+        "Urinary Tract Infection",
+        "Allergic Rhinitis",
+        "Dermatitis",
+        "Other",
+    ),
     ("appointment", "type"): ("Diagnosis", "Treatment"),
     ("appointment", "status"): ("Scheduled", "Completed", "Cancelled", "No-show"),
     ("treatment", "status"): ("Completed", "Partially Completed", "On Hold", "Failed"),
@@ -42,6 +57,14 @@ def table_available(db, table):
             return False
         raise
 
+def blood_type_available(db):
+    try:
+        db.execute("SELECT blood_type FROM patient LIMIT 0")
+        return True
+    except pymysql.Error as exc:
+        if exc.args[0] in (1054, 1146, 1142):
+            return False
+        raise
 
 def direct_grants(db, patient_column="code"):
     grantee = "CONCAT(QUOTE(SUBSTRING_INDEX(CURRENT_USER(),'@',1)),'@',QUOTE(SUBSTRING_INDEX(CURRENT_USER(),'@',-1)))"
@@ -193,8 +216,9 @@ def detail(db, origin, pid):
             "SELECT appointment_status_desc,appointment_date_key,appointment_time FROM fact_appointment LEFT JOIN dim_appointment_status USING(appointment_status_key) WHERE patient_key=%s ORDER BY appointment_date_key DESC,appointment_key DESC",
         )
     else:
+        blood_expr = "NULLIF(blood_type,'Unknown')" if blood_type_available(db) else "NULL"
         demographics = query(
-            "SELECT TIMESTAMPDIFF(YEAR,birthdate,CURRENT_DATE),NULL FROM patient WHERE id=%s"
+            f"SELECT TIMESTAMPDIFF(YEAR,birthdate,CURRENT_DATE),{blood_expr} FROM patient WHERE id=%s"
         )[0]
         balance = scalar(
             "SELECT GREATEST(0,COALESCE(SUM(amount-paid),0)) FROM invoice WHERE patient_id=%s"
