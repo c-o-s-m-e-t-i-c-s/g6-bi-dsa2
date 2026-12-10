@@ -13,4 +13,4 @@ CREATE TABLE patient_prescription (
   ),
   CONSTRAINT fk_prescription_patient FOREIGN KEY (patient_id) REFERENCES patient(id),
   INDEX idx_prescription_patient_date (patient_id, prescribed_date)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
