@@ -89,4 +89,15 @@ html,body{overflow-x:hidden}
 .power-bi-report{width:min(100% - 2rem,1440px);margin:1.5rem auto 2rem;}
 .power-bi-report-header{display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;margin-bottom:1rem;}
 .power-bi-report-header>div{display:flex;gap:.5rem;flex-wrap:wrap;}
-.power-bi-report iframe{display:block;width:100%;height:75vh;height:75dvh;min-height:440px;border:0;border-radius:12px;background:#fff;}
+.power-bi-report-embedded {
+  width: min(100% - 2rem, max(44rem, (100dvh - 6rem) * 16 / 9));
+  margin: .75rem auto 1rem;
+}
+.power-bi-report-embedded iframe {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  border-radius: 12px;
+  background: #fff;
+}

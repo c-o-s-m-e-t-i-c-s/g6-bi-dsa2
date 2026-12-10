@@ -1,6 +1,10 @@
 {% extends "base.html" %}
 {% block body %}
-<main class="power-bi-report">
+<main class="power-bi-report{% if embedded %} power-bi-report-embedded{% endif %}">
+  {% if embedded %}
+  <iframe title="KC Hospital Admin Dashboard" src="{{ report_url }}"
+          referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+  {% else %}
   <header class="power-bi-report-header">
     <h1>Admin Dashboard</h1>
     <div>
@@ -8,9 +12,6 @@
       <a class="btn" href="{{ report_url }}" target="_blank" rel="noopener noreferrer">Open in Power BI</a>
     </div>
   </header>
-  {% if embedded %}
-  <iframe title="KC Hospital Admin Dashboard" src="{{ report_url }}"
-          referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
   {% endif %}
 </main>
 {% endblock %}

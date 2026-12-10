@@ -39,7 +39,12 @@ def power_bi_report_url(value):
         if url.path == '/reportEmbed':
             params = parse_qs(url.query, strict_parsing=True, max_num_fields=12)
             report_id, = params['reportId']
-            query = {'reportId': str(UUID(report_id)), 'autoAuth': 'true'}
+            query = {
+                'reportId': str(UUID(report_id)),
+                'autoAuth': 'true',
+                'navContentPaneEnabled': 'false',
+                'filterPaneEnabled': 'false',
+            }
             if 'ctid' in params:
                 tenant_id, = params['ctid']
                 query['ctid'] = str(UUID(tenant_id))

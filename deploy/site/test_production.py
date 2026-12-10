@@ -101,11 +101,17 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(self.client.get('/dashboard/power-bi', base_url='https://localhost').status_code, 403)
         self.login('1', self.passwords['1'])
         self.assertEqual(self.client.get('/dashboard/power-bi', base_url='https://localhost').status_code, 404)
-        embed = 'https://app.powerbi.com/reportEmbed?reportId=12345678-1234-1234-1234-123456789abc&autoAuth=true'
+        embed = self.module.power_bi_report_url(
+            'https://app.powerbi.com/reportEmbed?reportId=12345678-1234-1234-1234-123456789abc&autoAuth=true'
+        )
         with patch.object(self.module, 'POWER_BI_ADMIN_REPORT_URL', embed):
             response = self.client.get('/dashboard/power-bi', base_url='https://localhost')
             self.assertEqual(response.status_code, 200)
             self.assertIn(escape(embed).encode(), response.data)
+            self.assertIn(b'navContentPaneEnabled=false', response.data)
+            self.assertIn(b'filterPaneEnabled=false', response.data)
+            self.assertNotIn(b'Open in Power BI', response.data)
+            self.assertNotIn(b'Back to Dashboard', response.data)
             self.assertEqual(response.headers['Cache-Control'], 'private, no-store')
             self.assertIn(b'Admin Power BI Report',
                           self.client.get('/dashboard', base_url='https://localhost').data)
