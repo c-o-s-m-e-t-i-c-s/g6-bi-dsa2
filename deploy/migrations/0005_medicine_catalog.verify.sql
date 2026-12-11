@@ -1,3 +1,1 @@
-SHOW CREATE TABLE medicine_catalog;
-SELECT COUNT(*) total_medicines, COUNT(c.medicine_id) matched_medicines
-FROM dim_medicine m LEFT JOIN medicine_catalog c ON c.medicine_id=m.medicine_id;
+SELECT EXISTS (SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'medicine_catalog' AND index_name = 'idx_medicine_name');

@@ -210,8 +210,10 @@ class ProductionTests(unittest.TestCase):
             db.execute((deploy_dir / 'migrations/0003_patient_prescription.sql').read_text())
             db.execute((deploy_dir / 'maintenance/reconcile_patient_prescription.sql').read_text())
             db.execute((deploy_dir / 'migrations/0004_add_patient_blood_type.sql').read_text())
+            for number in ("0005_medicine_catalog", "0006_prescription_medicine_id", "0007_prescription_medicine_index"):
+                db.execute((deploy_dir / f'migrations/{number}.sql').read_text())
             db.execute("INSERT INTO allergy(name) VALUES ('Test allergen')")
-            db.execute("INSERT INTO allergy(name) VALUES ('Registration fixture allergen')")
+            registration_allergy_id = db.execute("INSERT INTO allergy(name) VALUES ('Registration fixture allergen')").lastrowid
             db.commit()
 
         origin = 'https://localhost'
@@ -223,11 +225,11 @@ class ProductionTests(unittest.TestCase):
                 patch.object(self.module.records, 'direct_grants', return_value=production_grants):
             form = self.client.get('/add-patient', base_url=origin)
             self.assertIn(b'name="blood_type"', form.data)
-            self.assertIn(b'name="allergy_name_1"', form.data)
+            self.assertIn(b'name="allergy_id_1"', form.data)
             created = self.client.post('/add-patient', base_url=origin, data={
                 'csrf': csrf, 'first_name': 'Synthetic', 'last_name': 'Action',
                 'birthdate': '01/02/1990', 'contact': '09123456789', 'sex': 'Female',
-                'blood_type': 'O+', 'allergy_name_1': 'Registration fixture allergen',
+                'blood_type': 'O+', 'allergy_id_1': str(registration_allergy_id),
                 'allergy_severity_1': 'Mild', 'allergy_reaction_1': 'Fixture reaction',
             }, follow_redirects=True)
             self.assertIn(b'Record saved', created.data)
@@ -262,6 +264,19 @@ class ProductionTests(unittest.TestCase):
                     (pid,),
                 ).fetchone()
                 self.assertEqual(tuple(prescription), ('Fixture medicine', '2025-01-01', None))
+                db.execute("INSERT INTO medicine_catalog VALUES ('M01', 'Fixture catalog medicine')")
+                db.commit()
+            medicines = self.client.get('/api/medicines?type=Antibiotic&page=1', base_url=origin)
+            self.assertEqual(medicines.status_code, 200)
+            self.assertEqual(medicines.json['items'][0]['medicine_name'], 'Fixture catalog medicine')
+            self.assertIn(b'Record saved', action('patient_prescription', medicine_id='M01',
+                medicine_type='Antibiotic', dosage='10 mg', frequency='Daily', prescribed_date='2025-01-02'))
+            with closing(Database('BOOTSTRAP_DB_')) as db:
+                prescription = db.execute(
+                    'SELECT medicine, prescribed_on, medicine_type FROM patient_prescription WHERE patient_id=%s AND medicine_id=%s',
+                    (pid, 'M01'),
+                ).fetchone()
+                self.assertEqual(tuple(prescription), ('Fixture catalog medicine', '2025-01-02', 'Antibiotic'))
             self.assertIn(b'$80.00',action('invoice',amount='100',paid='20',issued='2025-01-01'))
             self.assertIn(b'$50.00',action('invoice',amount='0',paid='30',issued='2025-01-02'))
             self.assertIn(b'exceeds the outstanding balance',action('invoice',amount='0',paid='51',issued='2025-01-03'))

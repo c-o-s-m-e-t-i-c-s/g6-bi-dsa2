@@ -256,10 +256,14 @@ def patients():
         choices['treatment','visit_id'] = [(r[0],r[1]) for r in db().execute("SELECT id,CONCAT(visit_date,' #',id) FROM visit WHERE patient_id=%s ORDER BY visit_date DESC,id DESC",(pid,))]
     if 'patient_allergy' in enabled:
         choices['patient_allergy','allergy_id'] = [(r[0],r[1]) for r in db().execute('SELECT id,name FROM allergy ORDER BY name')]
+    actions = records.ACTIONS
+    catalog_ready = "patient_prescription" in enabled and records.medicine_catalog_ready(db())
+    if "patient_prescription" in enabled and not catalog_ready:
+        actions = {**actions, "patient_prescription": records.FREE_TEXT_PRESCRIPTION}
     return render_template("patients.html", rows=rows[:25], more=len(rows)>25, q=q,status=status,n=page_no,page='patients',
             can_archive=bool(data and origin=="live" and not data["p"]["archived"] and session["role"]=="Admin" and records.archive_allowed(db(),PRODUCTION)),
-            medicine_types=records.medicine_types(db()) if "patient_prescription" in enabled else [],
-            section_titles=records.SECTION_TITLES.get(origin, ()),history_available=history_available,record=data,origin=origin,pid=pid,enabled=enabled,actions=records.ACTIONS,choices=choices,dates=records.DATES), {"Cache-Control":"private, no-store"}
+            medicine_types=records.medicine_types(db()) if catalog_ready else [],
+            section_titles=records.SECTION_TITLES.get(origin, ()),history_available=history_available,record=data,origin=origin,pid=pid,enabled=enabled,actions=actions,choices=choices,dates=records.DATES), {"Cache-Control":"private, no-store"}
 
 @app.get('/patients/<origin>/<int:pid>/section/<int:section_id>')
 @login_required()

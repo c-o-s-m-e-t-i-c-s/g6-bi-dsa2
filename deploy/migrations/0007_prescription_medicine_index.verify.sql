@@ -1,0 +1,1 @@
+SELECT EXISTS (SELECT 1 FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'patient_prescription' AND index_name = 'idx_prescription_medicine_id' AND column_name = 'medicine_id');

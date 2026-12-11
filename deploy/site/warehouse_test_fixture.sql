@@ -21,7 +21,8 @@ CREATE TABLE dim_vendor (vendor_key BIGINT, vendor_name VARCHAR(100));
 CREATE TABLE fact_vendor_payment (vendor_key BIGINT, payment_date_key BIGINT, vendor_payment_status_key BIGINT, supply_id VARCHAR(100), term_no BIGINT, vendor_payment_amt DOUBLE, payment_due DOUBLE);
 CREATE TABLE dim_frequency (frequency_key BIGINT, frequency_desc VARCHAR(100));
 CREATE TABLE dim_inventory (inventory_key BIGINT, material_sku VARCHAR(100), medicine_key BIGINT);
-CREATE TABLE dim_medicine (medicine_key BIGINT, medicine_id VARCHAR(100), type_desc VARCHAR(100));
+CREATE TABLE dim_medicine (medicine_key BIGINT, medicine_id VARCHAR(20) COLLATE utf8mb4_0900_ai_ci, type_desc VARCHAR(50), strength_num DECIMAL(10,3), strength_unit_key BIGINT);
+CREATE TABLE dim_unit_of_measure (unit_key BIGINT, unit_code VARCHAR(20));
 CREATE TABLE dim_payment_status (payment_status_key BIGINT, payment_status_desc VARCHAR(100));
 CREATE TABLE dim_treatment (treatment_key BIGINT, treatment_desc VARCHAR(100));
 CREATE TABLE dim_treatment_status (treatment_status_key BIGINT, treatment_status_desc VARCHAR(100));
@@ -45,5 +46,6 @@ INSERT INTO fact_visit VALUES (1,20250101,'V1','2025-01-01 08:00','2025-01-01 10
 INSERT INTO dim_appointment_type VALUES (1,'Treatment');
 INSERT INTO dim_appointment_status VALUES (1,'Completed'),(2,'In Future');
 INSERT INTO fact_appointment VALUES ('A1',1,20250101,1,1,'08:02'),('A2',1,20250115,2,1,'08:00');
-INSERT INTO dim_medicine VALUES (1,'M01','Antibiotic');
+INSERT INTO dim_medicine VALUES (1,'M01','Antibiotic',10,1);
+INSERT INTO dim_unit_of_measure VALUES (1,'mg');
 INSERT INTO fact_treatment_medicine VALUES (1,1,1,20250101,1,'V1',2);

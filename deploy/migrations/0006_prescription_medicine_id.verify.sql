@@ -1,2 +1,1 @@
-SHOW COLUMNS FROM patient_prescription LIKE 'medicine_id';
-SHOW INDEX FROM patient_prescription WHERE Key_name='idx_prescription_medicine_id';
+SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'patient_prescription' AND column_name = 'medicine_id' AND data_type = 'varchar' AND is_nullable = 'YES');

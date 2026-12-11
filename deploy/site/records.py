@@ -32,7 +32,8 @@ CHOICES = {
     ("treatment", "status"): ("Completed", "Partially Completed", "On Hold", "Failed"),
     ("patient_allergy", "severity"): ("Mild", "Moderate", "Severe"),
 }
-DATES = {"appt_date", "visit_date", "issued", "prescribed_date"}
+FREE_TEXT_PRESCRIPTION = ("Prescription", ("medicine", "dosage", "frequency", "prescribed_on"))
+DATES = {"appt_date", "visit_date", "issued", "prescribed_date", "prescribed_on"}
 
 
 def table_available(db, table):
@@ -41,7 +42,7 @@ def table_available(db, table):
         db.execute(f"SELECT {columns} FROM {table} LIMIT 0")
         return True
     except pymysql.Error as exc:
-        if exc.args[0] in (1054, 1142, 1146):
+        if exc.args[0] in (1054, 1142, 1143, 1146):
             return False
         raise
 
@@ -49,9 +50,9 @@ def medicine_catalog_ready(db):
     try:
         db.execute("SELECT c.medicine_id,c.medicine_name,m.type_desc,m.strength_num,u.unit_code FROM medicine_catalog c JOIN dim_medicine m ON m.medicine_id=c.medicine_id LEFT JOIN dim_unit_of_measure u ON u.unit_key=m.strength_unit_key LIMIT 0")
         db.execute("SELECT medicine_id FROM patient_prescription LIMIT 0")
-        return True
+        return db.execute("SELECT 1 FROM medicine_catalog LIMIT 1").fetchone() is not None
     except pymysql.Error as exc:
-        if exc.args[0] in (1054, 1142, 1146):
+        if exc.args[0] in (1054, 1142, 1143, 1146):
             return False
         raise
 
@@ -139,8 +140,7 @@ def writable(db, production):
     else:
         return set()
     return {k for k in ACTIONS if k in permitted and table_available(db, k)
-            and (k != "patient_allergy" or table_available(db, "allergy"))
-            and (k != "patient_prescription" or medicine_catalog_ready(db))}
+            and (k != "patient_allergy" or table_available(db, "allergy"))}
 
 
 def master(db, q, status, offset):
@@ -303,7 +303,7 @@ def detail(db, origin, pid, selected_section=None):
                 "patient_prescription",
                 "Medicines prescribed",
                 ("Medicine ID", "Medicine", "Type", "Dosage", "Frequency", "Date"),
-                "SELECT medicine_id,medicine_name,medicine_type,dosage,frequency,prescribed_date FROM patient_prescription WHERE patient_id=%s ORDER BY prescribed_date DESC,id DESC",
+                "SELECT medicine_id,medicine,medicine_type,dosage,frequency,prescribed_on FROM patient_prescription WHERE patient_id=%s ORDER BY prescribed_on DESC,id DESC",
             ),
         ]:
             if title != selected_section:
@@ -334,6 +334,8 @@ def detail(db, origin, pid, selected_section=None):
 
 def insert_action(db, pid, uid, action, form):
     fields = ACTIONS[action][1]
+    if action == "patient_prescription" and not medicine_catalog_ready(db):
+        fields = FREE_TEXT_PRESCRIPTION[1]
     values = {}
     for field in fields:
         raw = form.get(field, "").strip()
@@ -348,7 +350,7 @@ def insert_action(db, pid, uid, action, form):
             if form.get("medicine_type", "").strip() != match[2]:
                 raise ValueError("Select a medicine belonging to the chosen type.")
             value = match[0]
-            values["medicine_name"], values["medicine_type"] = match[1], match[2]
+            values["medicine"], values["medicine_type"] = match[1], match[2]
         elif field.endswith("_id"):
             if not raw.isascii() or not raw.isdigit() or not 0 < int(raw) < 2**32:
                 raise ValueError("Select a valid record.")
@@ -360,7 +362,7 @@ def insert_action(db, pid, uid, action, form):
                 )
             value = Decimal(raw)
         else:
-            limit = {"medicine_name": 255, "medicine_type": 50, "severity": 50}.get(field, 100)
+            limit = {"medicine_type": 50, "severity": 50}.get(field, 100)
             optional = action == "patient_allergy" and field in ("severity", "reaction")
             if (not raw and not optional) or len(raw) > limit:
                 raise ValueError(
@@ -369,7 +371,7 @@ def insert_action(db, pid, uid, action, form):
             if (action, field) in CHOICES and raw not in CHOICES[action, field] and not (optional and not raw):
                 raise ValueError("Select a listed option.")
             value = raw or None
-        values[field] = value
+        values["prescribed_on" if field == "prescribed_date" else field] = value
     if action == "patient_allergy":
         if not db.execute("SELECT id FROM allergy WHERE id=%s FOR SHARE", (values["allergy_id"],)).fetchone():
             raise ValueError("Select an existing allergy.")
