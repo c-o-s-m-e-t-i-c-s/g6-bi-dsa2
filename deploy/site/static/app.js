@@ -25,43 +25,47 @@ document.querySelectorAll('[data-patient-section]').forEach(panel => {
   panel.addEventListener('toggle', load);
 });
 
-// Medicine catalog: bounded prefix search; discard stale responses.
+// Browse medicines by type, in bounded pages.
 document.querySelectorAll('[data-medicine-search]').forEach(widget => {
-  const query = widget.querySelector('[data-medicine-query]');
+  const type = widget.querySelector('[data-medicine-type]');
   const results = widget.querySelector('[data-medicine-results]');
   const info = widget.querySelector('[data-medicine-info]');
-  let timer, generation = 0, controller;
-  let medicines = [];
-  function reset(message) {
-    medicines = [];
-    results.replaceChildren(new Option(message, ''));
-    info.textContent = '';
-  }
-  query.addEventListener('input', () => {
-    clearTimeout(timer);
+  const prev = widget.querySelector('[data-medicine-prev]');
+  const next = widget.querySelector('[data-medicine-next]');
+  const status = widget.querySelector('[data-medicine-page]');
+  const save = widget.closest('form').querySelector('button.btn');
+  let page = 1, generation = 0, controller, medicines = [];
+  async function load(target) {
     if (controller) controller.abort();
-    const current = ++generation, term = query.value.trim();
-    reset(term.length < 3 ? 'Enter at least 3 characters' : 'Searching…');
-    if (term.length < 3) return;
-    timer = setTimeout(async () => {
-      controller = new AbortController();
-      try {
-        const url = new URL(widget.dataset.medicineSearch, location.origin);
-        url.searchParams.set('q', term);
-        const response = await fetch(url, {credentials:'same-origin', cache:'no-store', signal:controller.signal});
-        if (!response.ok || response.redirected) throw new Error('Unavailable');
-        const data = await response.json();
-        if (current !== generation) return;
-        reset(data.length ? 'Select medicine' : 'No matches');
-        medicines = data;
-        data.forEach(m => results.add(new Option(`${m.medicine_name} — ${m.medicine_id} (${m.medicine_type || 'Unknown type'})`, m.medicine_id)));
-      } catch (error) {
-        if (current === generation && error.name !== 'AbortError') reset('Search unavailable; edit query to retry');
-      }
-    }, 350);
-  });
+    const current = ++generation;
+    results.replaceChildren(new Option(type.value ? 'Loading…' : 'Select type first', ''));
+    results.disabled = prev.disabled = next.disabled = save.disabled = true;
+    info.textContent = status.textContent = ''; medicines = [];
+    if (!type.value) return;
+    controller = new AbortController();
+    try {
+      const url = new URL(widget.dataset.medicineSearch, location.origin);
+      url.searchParams.set('type', type.value); url.searchParams.set('page', target);
+      const response = await fetch(url, {credentials:'same-origin',cache:'no-store',signal:controller.signal});
+      if (!response.ok || response.redirected) throw new Error('Unavailable');
+      const data = await response.json();
+      if (current !== generation) return;
+      page = target; medicines = data.items;
+      results.replaceChildren(new Option(medicines.length ? 'Select medicine' : 'No medicines', ''));
+      medicines.forEach(m => results.add(new Option(`${m.medicine_name} — ${m.strength || 'Unknown'} ${m.unit} (${m.medicine_id})`,m.medicine_id)));
+      results.disabled = !medicines.length; prev.disabled = page <= 1; next.disabled = !data.more;
+      status.textContent = `Page ${page}`;
+    } catch (error) {
+      if (current === generation && error.name !== 'AbortError') { status.textContent = 'Unavailable — retry'; next.disabled = false; next.textContent = 'Retry'; next.dataset.retry = target; }
+    }
+  }
+  type.addEventListener('change', () => { delete next.dataset.retry; next.textContent='Next'; load(1); });
+  prev.addEventListener('click', () => load(page-1));
+  next.addEventListener('click', () => { const target=Number(next.dataset.retry || page+1); delete next.dataset.retry; next.textContent='Next'; load(target); });
   results.addEventListener('change', () => {
     const m = medicines.find(item => item.medicine_id === results.value);
-    info.textContent = m ? `${m.medicine_type || 'Unknown type'} · Strength: ${m.strength || 'Unknown'} ${m.unit}` : '';
+    save.disabled = !m;
+    info.textContent = m ? `${m.medicine_type} · Strength: ${m.strength || 'Unknown'} ${m.unit}` : '';
   });
+  load(1);
 });

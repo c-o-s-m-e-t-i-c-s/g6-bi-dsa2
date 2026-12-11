@@ -163,11 +163,12 @@ def allergies_ready():
 def parse_allergies(f, errs):
     found, seen = [], set()
     for i in range(1, 4):
-        name, severity, reaction = (" ".join(f.get(f"allergy_{k}_{i}", "").split()) for k in ("name", "severity", "reaction"))
-        if not (name or severity or reaction): continue
-        if not name or len(name) > 100 or severity not in SEVERITIES or len(reaction) > 100 or name.casefold() in seen:
-            errs["allergies"] = "Each allergy needs a unique name and a severity (100 characters maximum)."
-        seen.add(name.casefold()); found.append((name, severity, reaction or None))
+        aid, severity, reaction = (" ".join(f.get(f"allergy_{k}_{i}", "").split()) for k in ("id", "severity", "reaction"))
+        if not (aid or severity or reaction): continue
+        if not aid.isascii() or not aid.isdigit() or len(aid)>10 or not 0<int(aid)<2**32 or (severity and severity not in SEVERITIES) or len(reaction)>100 or int(aid) in seen:
+            errs["allergies"] = "Select distinct catalog allergies and valid optional severity/reaction."
+        else:
+            seen.add(int(aid)); found.append((int(aid), severity or None, reaction or None))
     return found
 
 @app.route("/add-patient", methods=["GET", "POST"])
@@ -197,7 +198,7 @@ def add_patient():
                 db().execute("UPDATE patient SET code=%s WHERE id=%s", (code, pid))
                 used = set()
                 for allergen, severity, reaction in allergies:
-                    match = db().execute("SELECT id FROM allergy WHERE name=%s", (allergen,)).fetchone()
+                    match = db().execute("SELECT id FROM allergy WHERE id=%s FOR SHARE", (allergen,)).fetchone()
                     if not match: raise pymysql.DataError("Select an existing allergen from the catalog.")
                     aid = match[0]
                     if aid in used:  # names equal under the database collation
@@ -221,7 +222,7 @@ def add_patient():
         "add_patient.html",
         form=form,
         errs=errs,
-        catalog=db().execute("SELECT name FROM allergy ORDER BY name").fetchall() if ready else [],
+        catalog=db().execute("SELECT id,name FROM allergy ORDER BY name").fetchall() if ready else [],
         registration=registration,
         allergy_ready=ready,
         blood_ready=blood_ready,
@@ -256,6 +257,7 @@ def patients():
         choices['patient_allergy','allergy_id'] = [(r[0],r[1]) for r in db().execute('SELECT id,name FROM allergy ORDER BY name')]
     return render_template("patients.html", rows=rows[:25], more=len(rows)>25, q=q,status=status,n=page_no,page='patients',
             can_archive=bool(data and origin=="live" and not data["p"]["archived"] and session["role"]=="Admin" and records.archive_allowed(db(),PRODUCTION)),
+            medicine_types=records.medicine_types(db()) if "patient_prescription" in enabled else [],
             section_titles=records.SECTION_TITLES.get(origin, ()),history_available=history_available,record=data,origin=origin,pid=pid,enabled=enabled,actions=records.ACTIONS,choices=choices,dates=records.DATES), {"Cache-Control":"private, no-store"}
 
 @app.get('/patients/<origin>/<int:pid>/section/<int:section_id>')
@@ -306,7 +308,12 @@ def archive_patient(pid):
 def medicine_search():
     if not records.medicine_catalog_ready(db()):
         return jsonify(error="Medicine catalog unavailable"), 503, {"Cache-Control":"private, no-store"}
-    return jsonify(records.search_medicines(db(), request.args.get('q', ''))), 200, {"Cache-Control":"private, no-store"}
+    if 'page' in request.args:
+        page = request.args.get('page', type=int)
+        if page is None or not 1 <= page <= 10000:
+            return jsonify(error="Invalid page"), 400
+        return jsonify(records.list_medicines(db(), request.args.get('type', ''), page)), 200, {"Cache-Control":"private, no-store"}
+    return jsonify(records.search_medicines(db(), request.args.get('q', ''), request.args.get('type', ''))), 200, {"Cache-Control":"private, no-store"}
 
 
 @app.post('/patients/<int:pid>/actions/<action>')

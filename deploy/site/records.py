@@ -55,22 +55,32 @@ def medicine_catalog_ready(db):
         raise
 
 
-def search_medicines(db, query):
-    query = query.strip()
-    if not 3 <= len(query) <= 100:
+def medicine_types(db):
+    return [r[0] for r in db.execute("SELECT DISTINCT type_desc FROM dim_medicine WHERE type_desc IS NOT NULL AND TRIM(type_desc)<>'' ORDER BY type_desc")]
+
+
+def search_medicines(db, query, medicine_type):
+    query, medicine_type = query.strip(), medicine_type.strip()
+    if not 3 <= len(query) <= 100 or not 1 <= len(medicine_type) <= 50:
         return []
     prefix = query.replace('!', '!!').replace('%', '!%').replace('_', '!_') + '%'
     rows = db.execute("""SELECT c.medicine_id,c.medicine_name,m.type_desc,m.strength_num,u.unit_code
-        FROM (SELECT medicine_id FROM medicine_catalog WHERE medicine_id LIKE %s ESCAPE '!' ORDER BY medicine_id LIMIT 20) ids
-        JOIN medicine_catalog c USING(medicine_id) JOIN dim_medicine m ON m.medicine_id=c.medicine_id
+        FROM medicine_catalog c JOIN dim_medicine m ON m.medicine_id=c.medicine_id
         LEFT JOIN dim_unit_of_measure u ON u.unit_key=m.strength_unit_key
-        UNION DISTINCT
-        SELECT c.medicine_id,c.medicine_name,m.type_desc,m.strength_num,u.unit_code
-        FROM (SELECT medicine_id FROM medicine_catalog WHERE medicine_name LIKE %s ESCAPE '!' ORDER BY medicine_name,medicine_id LIMIT 20) names
-        JOIN medicine_catalog c USING(medicine_id) JOIN dim_medicine m ON m.medicine_id=c.medicine_id
-        LEFT JOIN dim_unit_of_measure u ON u.unit_key=m.strength_unit_key
-        ORDER BY medicine_name,medicine_id LIMIT 20""", (prefix,prefix))
+        WHERE m.type_desc=%s AND (c.medicine_id LIKE %s ESCAPE '!' OR c.medicine_name LIKE %s ESCAPE '!')
+        ORDER BY c.medicine_name,c.medicine_id LIMIT 20""", (medicine_type,prefix,prefix))
     return [dict(medicine_id=r[0],medicine_name=r[1],medicine_type=r[2],strength=str(r[3]) if r[3] is not None else '',unit=r[4] or '') for r in rows]
+
+
+def list_medicines(db, medicine_type, page=1):
+    medicine_type = medicine_type.strip()
+    if not 1 <= len(medicine_type) <= 50 or not 1 <= page <= 10000:
+        return dict(items=[], more=False)
+    rows = list(db.execute("""SELECT c.medicine_id,c.medicine_name,m.type_desc,m.strength_num,u.unit_code
+        FROM medicine_catalog c JOIN dim_medicine m ON m.medicine_id=c.medicine_id
+        LEFT JOIN dim_unit_of_measure u ON u.unit_key=m.strength_unit_key
+        WHERE m.type_desc=%s ORDER BY c.medicine_name,c.medicine_id LIMIT 101 OFFSET %s""", (medicine_type,(page-1)*100)))
+    return dict(items=[dict(medicine_id=r[0],medicine_name=r[1],medicine_type=r[2],strength=str(r[3]) if r[3] is not None else '',unit=r[4] or '') for r in rows[:100]], more=len(rows)>100)
 
 
 def blood_type_available(db):
@@ -330,6 +340,8 @@ def insert_action(db, pid, uid, action, form):
             match = db.execute("SELECT c.medicine_id,c.medicine_name,m.type_desc FROM medicine_catalog c JOIN dim_medicine m ON m.medicine_id=c.medicine_id WHERE c.medicine_id=%s", (raw,)).fetchone()
             if not match or not match[1] or not match[1].strip() or not match[2] or not match[2].strip() or len(match[1]) > 255 or len(match[2]) > 50:
                 raise ValueError("Select a medicine with valid catalog details.")
+            if form.get("medicine_type", "").strip() != match[2]:
+                raise ValueError("Select a medicine belonging to the chosen type.")
             value = match[0]
             values["medicine_name"], values["medicine_type"] = match[1], match[2]
         elif field.endswith("_id"):
